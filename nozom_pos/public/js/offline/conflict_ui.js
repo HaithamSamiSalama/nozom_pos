@@ -144,6 +144,38 @@ nozom_pos.offline.conflict_ui = (() => {
 							? `<div class="nozom-conflict-row__error">${err}</div>`
 							: ""
 					}
+
+					${
+						tx.error_code === "FINANCIAL_MISMATCH" ||
+						(tx.financial_differences && tx.financial_differences.length)
+							? `<div class="nozom-conflict-row__finance">
+								<strong>${__("Financial mismatch")}</strong>
+								<ul>${(tx.financial_differences || [])
+									.slice(0, 8)
+									.map(
+										(d) =>
+											`<li>${frappe.utils.escape_html(
+												cstr(d.field)
+											)}: ${frappe.utils.escape_html(
+												cstr(d.expected)
+											)} → ${frappe.utils.escape_html(
+												cstr(d.actual)
+											)}</li>`
+									)
+									.join("")}
+								</ul>
+								${
+									tx.server_name
+										? `<div>${__("Existing server invoice")}: ${frappe.utils.escape_html(
+												tx.server_name
+											)} — ${__(
+												"retry will reconcile, not create a duplicate"
+											)}</div>`
+										: ""
+								}
+							</div>`
+							: ""
+					}
 				</div>
 
 				<div class="nozom-conflict-row__actions">
@@ -169,9 +201,19 @@ nozom_pos.offline.conflict_ui = (() => {
 		`;
 	}
 
+	function current_scope() {
+		const controller = window.cur_pos;
+		return {
+			user: frappe.session?.user || "",
+			company: controller?.company || "",
+			pos_profile: controller?.pos_profile || "",
+			site: frappe.boot?.sitename || window.location?.hostname || "",
+		};
+	}
+
 	async function render_list($body) {
-		const rows =
-			await nozom_pos.offline.tx_queue.list_actionable();
+		const scope = current_scope();
+		const rows = await nozom_pos.offline.tx_queue.list_actionable(scope);
 
 		if (!rows.length) {
 			$body.html(
@@ -312,7 +354,8 @@ nozom_pos.offline.conflict_ui = (() => {
 								).trim(),
 
 								display_name: receipt,
-							}
+							},
+							current_scope()
 						);
 
 					if (!discarded) {
@@ -404,7 +447,10 @@ nozom_pos.offline.conflict_ui = (() => {
 					.closest(".nozom-conflict-row")
 					.attr("data-tx-id");
 
-				await nozom_pos.offline.tx_queue.requeue(id);
+				await nozom_pos.offline.tx_queue.requeue(
+					id,
+					current_scope()
+				);
 
 				await nozom_pos.offline.sync_worker.flush({
 					limit: 10,
@@ -426,8 +472,10 @@ nozom_pos.offline.conflict_ui = (() => {
 					.closest(".nozom-conflict-row")
 					.attr("data-tx-id");
 
-				const tx =
-					await nozom_pos.offline.tx_queue.get(id);
+				const tx = await nozom_pos.offline.tx_queue.get(
+					id,
+					current_scope()
+				);
 
 				if (!tx) {
 					frappe.msgprint(

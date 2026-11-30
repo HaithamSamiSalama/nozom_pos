@@ -1,6 +1,11 @@
 frappe.ui.form.on("POS Profile", {
 	refresh(frm) {
 		render_nozom_print_logo_preview(frm);
+		render_nozom_print_connect_button(frm);
+	},
+
+	nozom_printing_method(frm) {
+		render_nozom_print_connect_button(frm);
 	},
 
 	nozom_print_logo(frm) {
@@ -11,6 +16,32 @@ frappe.ui.form.on("POS Profile", {
 		render_nozom_print_logo_preview(frm);
 	},
 });
+
+function render_nozom_print_connect_button(frm) {
+    // Legacy button cleanup. Connection is managed by the POS
+    // print router when NOZOM Print is selected.
+    frm.remove_custom_button(__("Connect NOZOM Print Device"));
+
+    const field = frm.fields_dict.nozom_printing_method;
+    const $wrapper = field?.$wrapper;
+    if (!$wrapper) return;
+
+    const $control = $wrapper.find(".control-input").first();
+    $control.find(".nozom-print-connect-inline").remove();
+
+    $control.css({
+        display: "",
+        gridTemplateColumns: "",
+        alignItems: "",
+        gap: "",
+        direction: "",
+    });
+
+    $control.find("select").first().css({
+        width: "",
+        minWidth: "",
+    });
+}
 
 function render_nozom_print_logo_preview(frm) {
 	const field = frm.fields_dict.nozom_print_logo_preview;

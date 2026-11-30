@@ -1,5 +1,44 @@
 import onScan from "onscan.js";
 
+erpnext.PointOfSale.item_selector_helpers = {
+	normalize_items_message(message) {
+		if (Array.isArray(message)) {
+			return { items: message };
+		}
+		if (!message || typeof message !== "object") {
+			return { items: [] };
+		}
+		const items = Array.isArray(message.items) ? message.items : [];
+		return { ...message, items };
+	},
+
+	search_memo_key({ pos_profile = "", price_list = "", item_group = "", search_term = "" } = {}) {
+		return [pos_profile || "", price_list || "", item_group || "", search_term || ""].join("\0");
+	},
+
+	item_list_signature(items) {
+		return (items || [])
+			.map((item) =>
+				[
+					item.item_code || "",
+					item.item_name || "",
+					item.price_list_rate ?? "",
+					item.uom || "",
+					item.currency || "",
+					item.actual_qty ?? "",
+					item.barcode || "",
+					item.batch_no || "",
+					item.serial_no || "",
+				].join("\x1f")
+			)
+			.join("\0");
+	},
+
+	is_current_request(token, current) {
+		return token != null && token === current;
+	},
+};
+
 erpnext.PointOfSale.ItemSelector = class {
 	// eslint-disable-next-line no-unused-vars
 	constructor({ frm, wrapper, events, pos_profile, settings }) {
@@ -9,9 +48,35 @@ erpnext.PointOfSale.ItemSelector = class {
 		this.hide_images = settings.hide_images;
 		this.item_display_class = this.hide_images ? "hide-item-image" : "show-item-image";
 		this.auto_add_item = settings.auto_add_item_to_cart;
+		this._items_request_token = 0;
+		this.search_index = {};
 
 		this.item_ready_group = this.get_parent_item_group();
 		this.inti_component();
+	}
+
+	next_items_request_token() {
+		this._items_request_token = (this._items_request_token || 0) + 1;
+		return this._items_request_token;
+	}
+
+	is_current_items_request(token) {
+		return erpnext.PointOfSale.item_selector_helpers.is_current_request(
+			token,
+			this._items_request_token
+		);
+	}
+
+	normalize_items_message(message) {
+		return erpnext.PointOfSale.item_selector_helpers.normalize_items_message(message);
+	}
+
+	invalidate_search_memo() {
+		this.search_index = {};
+	}
+
+	current_search_term() {
+		return this.search_field?.$input?.[0]?.value || "";
 	}
 
 	inti_component() {
@@ -45,6 +110,16 @@ erpnext.PointOfSale.ItemSelector = class {
 	}
 
 	async get_parent_item_group() {
+		const mem = window.nozom_pos?.offline?.memory_catalog;
+		const ready = await this.memory_catalog_ready();
+		const local_groups = ready ? mem?.get_groups?.() : null;
+		const local_label = ready ? mem?.get_parent_item_group_label?.() : null;
+		// When local groups exist for the exact current scope, never call
+		// get_parent_item_group / Item Group get_list.
+		if (local_groups) {
+			this.item_group = this.parent_item_group = local_label || "All Item Groups";
+			return;
+		}
 		const online = !window.nozom_pos?.offline?.network || nozom_pos.offline.network.is_online();
 		if (!online) {
 			this.item_group = this.parent_item_group = "All Item Groups";
@@ -71,37 +146,73 @@ erpnext.PointOfSale.ItemSelector = class {
 		}
 	}
 
+	async resolve_memory_scope() {
+		const catalog = window.nozom_pos?.offline?.catalog;
+		if (!catalog?.resolve_scope_key) return null;
+		const doc = this.events.get_frm?.()?.doc || {};
+		const price_list = doc.selling_price_list || this.price_list || "";
+		const warehouse = doc.set_warehouse || window.cur_pos?.settings?.warehouse || "";
+		const company =
+			doc.company || window.cur_pos?.company || window.cur_pos?.settings?.company || "";
+		return catalog.resolve_scope_key({
+			pos_profile: this.pos_profile,
+			price_list,
+			warehouse,
+			company,
+		});
+	}
+
+	async memory_catalog_ready() {
+		const mem = window.nozom_pos?.offline?.memory_catalog;
+		if (!mem?.is_ready_for_scope) return false;
+		const resolved = await this.resolve_memory_scope();
+		if (!resolved?.scope) return false;
+		return mem.is_ready_for_scope(resolved.scope);
+	}
+
+	async ensure_price_list_once() {
+		if (this.price_list) return this.price_list;
+		const cfg = await nozom_pos.offline?.catalog?.get_pos_config?.(this.pos_profile);
+		this.price_list =
+			cfg?.price_list ||
+			cfg?.settings?.selling_price_list ||
+			this.events.get_frm()?.doc?.selling_price_list ||
+			"";
+		if (this.price_list) return this.price_list;
+
+		const online = !window.nozom_pos?.offline?.network || nozom_pos.offline.network.is_online();
+		if (online && !this._price_list_fetched) {
+			this._price_list_fetched = true;
+			try {
+				const res = await frappe.db.get_value(
+					"POS Profile",
+					this.pos_profile,
+					"selling_price_list"
+				);
+				this.price_list = res.message?.selling_price_list || this.price_list;
+			} catch (e) {
+				/* keep empty */
+			}
+		}
+		return this.price_list;
+	}
+
 	async load_items_data() {
 		await this.item_ready_group;
 
+		const token = this.next_items_request_token();
 		this.start_item_loading_animation();
+		await this.ensure_price_list_once();
 
-		if (!this.price_list) {
-			const online = !window.nozom_pos?.offline?.network || nozom_pos.offline.network.is_online();
-			if (online) {
-				try {
-					const res = await frappe.db.get_value(
-						"POS Profile",
-						this.pos_profile,
-						"selling_price_list"
-					);
-					this.price_list = res.message.selling_price_list;
-				} catch (e) {
-					/* fall through to cache */
-				}
-			}
-			if (!this.price_list) {
-				const cfg = await nozom_pos.offline?.catalog?.get_pos_config?.(this.pos_profile);
-				this.price_list =
-					cfg?.price_list || cfg?.settings?.selling_price_list || this.events.get_frm()?.doc?.selling_price_list;
-			}
-		}
-
-		this.get_items({})
-			.then(({ message }) => {
+		const search_term = this.current_search_term();
+		this.get_items({ search_term, request_token: token })
+			.then((response) => {
+				if (!this.is_current_items_request(token)) return;
+				const message = this.normalize_items_message(response?.message);
 				this.render_item_list(message.items);
 			})
 			.finally(() => {
+				if (!this.is_current_items_request(token)) return;
 				this.stop_item_loading_animation();
 			});
 	}
@@ -112,7 +223,11 @@ erpnext.PointOfSale.ItemSelector = class {
 			const $all_btn = $(`<div class="item-group-btn active">${__("All Items")}</div>`);
 			$all_btn.on("click", () => {
 				this.item_group = "";
-				this.filter_items();
+				this.invalidate_search_memo();
+				this.filter_items({
+					search_term: this.current_search_term(),
+					allow_auto_add: false,
+				});
 				this.set_item_selector_filter_label("");
 				this.$item_group_column.find(".item-group-btn").removeClass("active");
 				$all_btn.addClass("active");
@@ -121,10 +236,16 @@ erpnext.PointOfSale.ItemSelector = class {
 
 			(groups || []).forEach((group) => {
 				const name = group.name || group;
+				// Skip pure folder roots that duplicate the All Items button.
+				if (String(name).toLowerCase() === "all item groups") return;
 				const $btn = $(`<div class="item-group-btn">${frappe.utils.escape_html(name)}</div>`);
 				$btn.on("click", () => {
 					this.item_group = name;
-					this.filter_items();
+					this.invalidate_search_memo();
+					this.filter_items({
+						search_term: this.current_search_term(),
+						allow_auto_add: false,
+					});
 					this.set_item_selector_filter_label(name);
 					this.$item_group_column.find(".item-group-btn").removeClass("active");
 					$btn.addClass("active");
@@ -133,10 +254,19 @@ erpnext.PointOfSale.ItemSelector = class {
 			});
 		};
 
+		const ready = await this.memory_catalog_ready();
+		const mem_groups = ready
+			? window.nozom_pos?.offline?.memory_catalog?.get_groups?.()
+			: null;
+		if (mem_groups) {
+			render(mem_groups);
+			return;
+		}
+
 		const online = !window.nozom_pos?.offline?.network || nozom_pos.offline.network.is_online();
-		if (!online) {
-			const cached = await nozom_pos.offline?.catalog?.get_item_groups?.(this.pos_profile);
-			render(cached?.length ? cached : []);
+		const cached = await nozom_pos.offline?.catalog?.get_item_groups?.(this.pos_profile);
+		if (cached?.length || !online) {
+			render(cached || []);
 			return;
 		}
 
@@ -176,21 +306,49 @@ erpnext.PointOfSale.ItemSelector = class {
 			}
 		} catch (e) {
 			nozom_pos.offline?.network?.mark_unreachable?.({ reason: "item_groups" });
-			const cached = await nozom_pos.offline?.catalog?.get_item_groups?.(this.pos_profile);
 			render(cached || []);
 		}
 	}
 
-	get_items({ start = 0, page_length = 40, search_term = "" }) {
+	get_items({
+		start = 0,
+		page_length = 40,
+		search_term = "",
+		request_token = null,
+		barcode_mode = false,
+	} = {}) {
 		const doc = this.events.get_frm().doc;
 		const price_list = (doc && doc.selling_price_list) || this.price_list;
 		let { item_group, pos_profile } = this;
 		const catalog = window.nozom_pos?.offline?.catalog;
+		const mem = window.nozom_pos?.offline?.memory_catalog;
 		const network = window.nozom_pos?.offline?.network;
-		const request = window.nozom_pos?.offline?.request;
 		const online = !network || network.is_online();
-		const warehouse = doc?.set_warehouse || cur_pos?.settings?.warehouse;
 		const me = this;
+		const token = request_token == null ? this._items_request_token : request_token;
+
+		// Stage 11: memory only when bound to the exact current scope.
+		const from_memory = async () => {
+			const ready = await me.memory_catalog_ready();
+			if (!ready || !mem?.search) return null;
+			const result = mem.search({
+				search_term,
+				item_group,
+				start,
+				page_length,
+				barcode_mode: barcode_mode || Boolean(me.barcode_scanned),
+			});
+			return {
+				message: {
+					items: result.items || [],
+					barcode: result.barcode || null,
+					barcode_status: result.barcode_status || null,
+					uom: result.uom || null,
+					serial_no: result.serial_no || null,
+					batch_no: result.batch_no || null,
+				},
+			};
+		};
 
 		const from_cache = async () => {
 			if (!catalog) return { message: { items: [] } };
@@ -202,79 +360,80 @@ erpnext.PointOfSale.ItemSelector = class {
 				start,
 				page_length,
 			});
-			return { message: { items } };
+			return { message: { items: items || [] } };
 		};
 
-		const fetch_server = () => {
-			if (request) {
-				return request.call({
-					method: "erpnext.selling.page.point_of_sale.point_of_sale.get_items",
-					args: { start, page_length, price_list, item_group, search_term, pos_profile },
-					timeout_ms: 3000,
-					timeout_label: "items",
+		return from_memory().then((mem_result) => {
+			if (mem_result) return mem_result;
+			if (!online) {
+				return from_cache().then((result) => {
+					const message = me.normalize_items_message(result?.message);
+					if (!message.items.length) {
+						(nozom_pos.notify || frappe.show_alert)({
+							message: __("No cached items available offline."),
+							indicator: "orange",
+						});
+					}
+					return { message };
 				});
 			}
-			return new Promise((resolve, reject) => {
-				frappe.call({
-					method: "erpnext.selling.page.point_of_sale.point_of_sale.get_items",
-					freeze: false,
-					args: { start, page_length, price_list, item_group, search_term, pos_profile },
-					callback: (r) => resolve(r),
-					error: (r) => reject(r),
-				});
+			// Without an exact-scope memory catalog, keep local-first cache paint.
+			// Never background-filter from server for unknown barcode text.
+			return from_cache().then((local) => {
+				const local_message = me.normalize_items_message(local?.message);
+				return { message: local_message };
 			});
-		};
+		});
+	}
 
-		const cache_and_maybe_rerender = async (r) => {
-			if (catalog && r?.message?.items?.length) {
-				try {
-					await catalog.cache_items({
-						pos_profile,
-						price_list,
-						items: r.message.items,
-						warehouse,
-					});
-				} catch (e) {
-					console.warn("NOZOM POS item cache failed:", e);
-				}
-			}
-			// Keep the on-screen item order stable; only refresh when the set changes.
-			if (r?.message?.items && me.$items_container?.length) {
-				me.render_item_list(r.message.items, { only_if_changed: true });
-			}
-			return r;
-		};
+	/**
+	 * Apply a successful catalog refresh into the selector once.
+	 * Preserves current group/search/cart; invalidates search memo; re-renders once.
+	 * If the selected group was deleted, switch safely to All Items.
+	 */
+	async apply_catalog_refresh_success() {
+		const preserved_group = this.item_group || "";
+		const preserved_search = this.current_search_term();
+		this.invalidate_search_memo();
+		await this.load_item_groups();
 
-		if (!online) {
-			return from_cache().then((result) => {
-				if (!result.message.items.length) {
-					(nozom_pos.notify || frappe.show_alert)({
-						message: __("No cached items available offline."),
-						indicator: "orange",
-					});
-				}
-				return result;
-			});
+		const groups = (await this.memory_catalog_ready())
+			? window.nozom_pos?.offline?.memory_catalog?.get_groups?.() || []
+			: [];
+		const group_names = new Set(
+			(groups || []).map((g) => String(g.name || g || "").trim()).filter(Boolean)
+		);
+		let next_group = preserved_group;
+		if (preserved_group && !group_names.has(preserved_group)) {
+			next_group = "";
+		}
+		this.item_group = next_group;
+		this.set_item_selector_filter_label?.(next_group || "");
+
+		// Restore active group button highlight.
+		if (this.$item_group_column?.length) {
+			this.$item_group_column.find(".item-group-btn").removeClass("active");
+			if (!next_group) {
+				this.$item_group_column.find(".item-group-btn").first().addClass("active");
+			} else {
+				this.$item_group_column
+					.find(".item-group-btn")
+					.filter(function () {
+						return $(this).text().trim() === next_group;
+					})
+					.first()
+					.addClass("active");
+			}
 		}
 
-		// LOCAL-FIRST online: paint cache immediately, refresh from server in background.
-		return from_cache().then((local) => {
-			const has_local = Boolean(local?.message?.items?.length);
-			const server_p = fetch_server()
-				.then(cache_and_maybe_rerender)
-				.catch(async (err) => {
-					network?.mark_unreachable?.({ reason: "get_items_failed" });
-					if (has_local) return local;
-					return from_cache();
-				});
-
-			if (has_local) {
-				// Don't block UI on server — background refresh will re-render.
-				server_p.catch(() => {});
-				return local;
-			}
-			return server_p;
+		const token = this.next_items_request_token();
+		const response = await this.get_items({
+			search_term: preserved_search,
+			request_token: token,
 		});
+		if (!this.is_current_items_request(token)) return;
+		const message = this.normalize_items_message(response?.message);
+		this.render_item_list(message.items);
 	}
 
 	stable_sort_items(items) {
@@ -291,11 +450,11 @@ erpnext.PointOfSale.ItemSelector = class {
 	}
 
 	item_list_signature(items) {
-		return (items || []).map((item) => `${item.item_code || ""}`).join("\0");
+		return erpnext.PointOfSale.item_selector_helpers.item_list_signature(items);
 	}
 
 	render_item_list(items, { only_if_changed = false } = {}) {
-		const sorted = this.stable_sort_items(items);
+		const sorted = this.stable_sort_items(items || []);
 		const signature = this.item_list_signature(sorted);
 		if (only_if_changed && signature && signature === this._item_list_signature) {
 			return;
@@ -315,9 +474,7 @@ erpnext.PointOfSale.ItemSelector = class {
 			this.$items_container.addClass(this.item_display_class);
 		}
 
-		if (this.hide_images) {
-			this.$items_container.append(this.render_item_list_column_header());
-		}
+
 
 		sorted.forEach((item) => {
 			const item_html = this.get_item_html(item);
@@ -343,7 +500,22 @@ erpnext.PointOfSale.ItemSelector = class {
 	get_item_html(item) {
 		const me = this;
 		// eslint-disable-next-line no-unused-vars
-		const { item_image, serial_no, batch_no, barcode, actual_qty, uom, price_list_rate } = item;
+		let { item_image, serial_no, batch_no, barcode, actual_qty, uom, price_list_rate } = item;
+		try {
+			const vol = window.nozom_pos?.offline?.volatile_stock?.get?.(item.item_code, {
+				pos_profile: this.pos_profile || window.cur_pos?.pos_profile,
+				warehouse: window.cur_pos?.settings?.warehouse,
+				company: window.cur_pos?.company,
+			});
+			if (vol) {
+				const cf = flt(item.conversion_factor) > 0 ? flt(item.conversion_factor) : 1;
+				const stock = vol.is_estimated ? vol.estimated_qty : vol.server_actual_qty;
+				actual_qty = flt(stock / cf);
+				item._stock_status = vol.is_stale ? "stale" : vol.is_estimated ? "estimated" : "confirmed";
+			}
+		} catch (e) {
+			/* volatile overlay is best-effort */
+		}
 		const precision = flt(price_list_rate, 2) % 1 != 0 ? 2 : 0;
 		let indicator_color;
 		let qty_to_display = actual_qty;
@@ -405,9 +577,10 @@ erpnext.PointOfSale.ItemSelector = class {
 								${format_currency(price_list_rate, item.currency, precision) || 0} / ${uom}
 							</div>`
 							: `
-							<div class="item-price">${format_currency(price_list_rate, item.currency, precision) || 0}</div>
-							<div class="item-uom">${uom}</div>
-							<div class="item-qty-available">${qty_to_display || "Non stock item"}</div>
+							<div class="item-rate nozom-text-card-price" dir="ltr">
+        ${format_currency(price_list_rate, item.currency, precision) || 0}
+        / ${frappe.utils.escape_html(String(uom || ""))}
+    </div>
 							`
 					}
 				</div>
@@ -443,7 +616,11 @@ erpnext.PointOfSale.ItemSelector = class {
 				onchange: function () {
 					me.item_group = this.value;
 					!me.item_group && (me.item_group = me.parent_item_group);
-					me.filter_items();
+					me.invalidate_search_memo();
+					me.filter_items({
+						search_term: me.current_search_term(),
+						allow_auto_add: false,
+					});
 					me.set_item_selector_filter_label(this.value);
 				},
 				get_query: function () {
@@ -541,15 +718,25 @@ erpnext.PointOfSale.ItemSelector = class {
 			return "";
 		};
 
-		onScan.attachTo(document, {
+		const scanner_options = {
 			onScan: (sScancode) => {
-				if (this.search_field && this.$component.is(":visible")) {
+				if (
+					this.search_field &&
+					this.$component?.[0]?.isConnected &&
+					this.$component.is(":visible")
+				) {
 					this.search_field.set_focus();
 					this.set_search_value(sScancode);
 					this.barcode_scanned = true;
 				}
 			},
-		});
+		};
+
+		if (onScan.isAttachedTo(document)) {
+			onScan.setOptions(document, scanner_options);
+		} else {
+			onScan.attachTo(document, scanner_options);
+		}
 
 		this.$component.on("click", ".item-wrapper", function () {
 			const $item = $(this);
@@ -645,44 +832,116 @@ erpnext.PointOfSale.ItemSelector = class {
 		});
 	}
 
-	filter_items({ search_term = "" } = {}) {
+	can_auto_add_item(item, { barcode_status = null, serial_no = null, batch_no = null } = {}) {
+		if (!item) return false;
+		if (barcode_status === "ambiguous") return false;
+		if (barcode_status === "unknown") return false;
+		if (barcode_status === "conversion_missing") return false;
+		if (barcode_status === "missing_price") return false;
+		if (item.conversion_missing) return false;
+		if (item.price_list_rate == null) return false;
+		if (!item.uom) return false;
+		// Serial / batch require online resolution; never silent offline auto-add.
+		if (cint(item.has_serial_no) || cint(item.has_batch_no) || serial_no || batch_no) {
+			const online =
+				!window.nozom_pos?.offline?.network || nozom_pos.offline.network.is_online();
+			if (!online) return false;
+			// Keep online serial/batch resolution path — auto-add only when already resolved.
+			if (cint(item.has_serial_no) && !serial_no) return false;
+			if (cint(item.has_batch_no) && !batch_no) return false;
+		}
+		return true;
+	}
+
+	filter_items({ search_term = "", allow_auto_add = true } = {}) {
+		const token = this.next_items_request_token();
 		this.start_item_loading_animation();
 
-		const selling_price_list = this.events.get_frm().doc.selling_price_list;
+		const selling_price_list =
+			this.events.get_frm()?.doc?.selling_price_list || this.price_list || "";
+		const helpers = erpnext.PointOfSale.item_selector_helpers;
+		const barcode_mode = Boolean(this.barcode_scanned);
+		const raw_search = search_term;
 
-		if (search_term) {
+		if (search_term && !barcode_mode) {
 			search_term = search_term.toLowerCase();
 
-			// memoize
 			this.search_index = this.search_index || {};
-			this.search_index[selling_price_list] = this.search_index[selling_price_list] || {};
-			if (this.search_index[selling_price_list][search_term]) {
-				const items = this.search_index[selling_price_list][search_term];
+			const memo_key = helpers.search_memo_key({
+				pos_profile: this.pos_profile,
+				price_list: selling_price_list,
+				item_group: this.item_group || "",
+				search_term,
+			});
+			if (this.search_index[memo_key]) {
+				if (!this.is_current_items_request(token)) return;
+				const items = this.search_index[memo_key];
 				this.items = items;
 				this.render_item_list(items);
-				this.auto_add_item &&
-					this.search_field.$input[0].value &&
+				if (
+					allow_auto_add &&
+					this.auto_add_item &&
+					this.search_field?.$input?.[0]?.value &&
 					this.items.length == 1 &&
+					this.can_auto_add_item(this.items[0])
+				) {
 					this.add_filtered_item_to_cart();
+				}
+				this.stop_item_loading_animation();
 				return;
 			}
 		}
 
-		this.get_items({ search_term })
-			.then(({ message }) => {
-				// eslint-disable-next-line no-unused-vars
-				const { items, serial_no, batch_no, barcode } = message;
-				if (search_term && !barcode) {
-					this.search_index[selling_price_list][search_term] = items;
+		this.get_items({
+			search_term: barcode_mode ? raw_search : search_term,
+			request_token: token,
+			barcode_mode,
+		})
+			.then((response) => {
+				if (!this.is_current_items_request(token)) return;
+
+				const message = this.normalize_items_message(response?.message);
+				const { items, serial_no, batch_no, barcode, barcode_status } = message;
+
+				if (search_term && !barcode && !barcode_mode) {
+					const memo_key = helpers.search_memo_key({
+						pos_profile: this.pos_profile,
+						price_list: selling_price_list,
+						item_group: this.item_group || "",
+						search_term,
+					});
+					this.search_index[memo_key] = items;
 				}
+
 				this.items = items;
 				this.render_item_list(items);
-				this.auto_add_item &&
-					this.search_field.$input[0].value &&
+
+				if (barcode_status === "ambiguous") {
+					(nozom_pos.notify || frappe.show_alert)({
+						message: __("Ambiguous barcode — select the correct item/UOM."),
+						indicator: "orange",
+					});
+				} else if (barcode_status === "missing_price" || barcode_status === "conversion_missing") {
+					(nozom_pos.notify || frappe.show_alert)({
+						message: __("Item found but price/UOM conversion is incomplete."),
+						indicator: "orange",
+					});
+				} else if (
+					allow_auto_add &&
+					this.auto_add_item &&
+					this.search_field?.$input?.[0]?.value &&
 					this.items.length == 1 &&
+					this.can_auto_add_item(this.items[0], {
+						barcode_status,
+						serial_no,
+						batch_no,
+					})
+				) {
 					this.add_filtered_item_to_cart();
+				}
 			})
 			.finally(() => {
+				if (!this.is_current_items_request(token)) return;
 				this.stop_item_loading_animation();
 			});
 	}

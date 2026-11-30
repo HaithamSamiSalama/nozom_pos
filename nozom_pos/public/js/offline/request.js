@@ -226,6 +226,7 @@ nozom_pos.offline.request = (() => {
 	function call(opts = {}) {
 		const timeout_ms = cint(opts.timeout_ms) || DEFAULT_TIMEOUT_MS;
 		const label = opts.timeout_label || opts.method || "server";
+		const started_epoch = nozom_pos.offline?.network?.get_epoch?.() ?? null;
 
 		return with_timeout(
 			new Promise((resolve, reject) => {
@@ -241,7 +242,11 @@ nozom_pos.offline.request = (() => {
 					try {
 						prev_callback?.(r);
 					} finally {
-						nozom_pos.offline?.network?.mark_reachable?.({ reason: "call_ok" });
+						// Stage 58 — pass epoch so stale success cannot overwrite newer offline.
+						nozom_pos.offline?.network?.mark_reachable?.({
+							reason: "call_ok",
+							at_epoch: started_epoch,
+						});
 						resolve(r);
 					}
 				};
@@ -250,7 +255,18 @@ nozom_pos.offline.request = (() => {
 						prev_error?.(r);
 					} finally {
 						const payload = r || { status: 0 };
-						mark_if_unreachable(payload);
+						const status = http_status(payload);
+						if (status === 401 || status === 403) {
+							payload.nozom_auth_error = true;
+							payload.nozom_application_error = true;
+							// Auth ≠ ordinary offline / network failure.
+							nozom_pos.offline?.network?.mark_reachable?.({
+								reason: "auth_error",
+								local_only: true,
+							});
+						} else {
+							mark_if_unreachable(payload);
+						}
 						reject(payload);
 					}
 				};

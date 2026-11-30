@@ -163,6 +163,7 @@ def get_items(start, page_length, price_list, item_group, pos_profile, search_te
 		SELECT
 			item.name AS item_code,
 			item.item_name,
+			item.item_group,
 			item.description,
 			item.stock_uom,
 			item.image AS item_image,
@@ -194,9 +195,9 @@ def get_items(start, page_length, price_list, item_group, pos_profile, search_te
 		as_dict=1,
 	)
 
-	# return (empty) list if there are no results
+	# Always return a normalized payload so clients never see a bare list / undefined items.
 	if not items_data:
-		return result
+		return {"items": []}
 
 	current_date = frappe.utils.today()
 

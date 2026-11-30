@@ -6,3 +6,5 @@
 # Patches added in this section will be executed after doctypes are migrated
 nozom_pos.patches.cleanup_pos_profile_tab_layout
 nozom_pos.patches.correct_pos_profile_tab_and_logo_size
+# Stage 28 — physical UNIQUE indexes for offline idempotency (operator migrate only)
+nozom_pos.patches.ensure_idempotency_unique_indexes

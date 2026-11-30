@@ -1,0 +1,27 @@
+{
+  "target_doctype": "POS Profile",
+  "schema_version": 1,
+  "migration_status": "NOT_APPLIED",
+  "fields": [
+    {
+      "fieldname": "nozom_period_closing_section",
+      "fieldtype": "Section Break",
+      "label": "NOZOM Period Closing",
+      "insert_after": ""
+    },
+    {
+      "fieldname": "nozom_post_unpaid_on_closing",
+      "fieldtype": "Check",
+      "label": "Post Unpaid POS Invoices on Closing",
+      "default": "1",
+      "description": "Keep default ERPNext closing behavior. Disabling requires a separately verified deferred-invoice implementation."
+    },
+    {
+      "fieldname": "nozom_allow_previous_period_collections",
+      "fieldtype": "Check",
+      "label": "Allow Previous-Period POS Collections",
+      "default": "0",
+      "description": "Requires collection ledger, permissions and accounting integration."
+    }
+  ]
+}

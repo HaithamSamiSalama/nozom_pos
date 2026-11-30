@@ -18,9 +18,8 @@ erpnext.PointOfSale.ItemCart = class {
 	}
 
 	prepare_dom() {
-		this.wrapper.append(`<section class="customer-cart-container"></section>`);
-
-		this.$component = this.wrapper.find(".customer-cart-container");
+		this.$component = $('<section class="customer-cart-container"></section>');
+		this.$component.appendTo(this.wrapper);
 	}
 
 	init_child_components() {
@@ -36,8 +35,9 @@ erpnext.PointOfSale.ItemCart = class {
 
 	reset_customer_selector() {
 		const frm = this.events.get_frm();
+		if (!frm?.doc) return;
 		this._nozom_debug_state("apply_customer_selection:start");
-		frm.set_value("customer", "");
+		// Rebuilding the selector must not modify invoice data.
 		this.make_customer_selector();
 		this.customer_field.set_focus();
 	}
@@ -47,9 +47,11 @@ erpnext.PointOfSale.ItemCart = class {
 			`<div class="cart-container">
 				<div class="abs-cart-container">
 					<div class="cart-header">
-						<div class="name-header">${__("Item")}</div>
+						<div class="serial-header">#</div>
+                        <div class="name-header">${__("Item")}</div>
 						<div class="qty-header">${__("Quantity")}</div>
-						<div class="rate-amount-header">${__("Amount")}</div>
+						<div class="price-header">${__("Rate")}</div>
+                        <div class="rate-amount-header">${__("Total")}</div>
 					</div>
 					<div class="cart-items-section"></div>
 					<div class="cart-totals-section"></div>
@@ -84,7 +86,8 @@ erpnext.PointOfSale.ItemCart = class {
 
 		$root.find(".name-header").text(T("Item"));
 		$root.find(".qty-header").text(T("Quantity"));
-		$root.find(".rate-amount-header").text(T("Amount"));
+		$root.find(".price-header").text(T("Rate"));
+        $root.find(".rate-amount-header").text(T("Total"));
 		$root.find(".nozom-clear-cart-btn").text(T("Clear Cart"));
 		$root.find(".nozom-save-draft-btn").text(T("Save Draft"));
 		this.refresh_invoice_discount_button?.();
@@ -590,13 +593,61 @@ erpnext.PointOfSale.ItemCart = class {
 		const original_on_input = field.on_input.bind(field);
 		field.on_input = function (e) {
 			sync_ignore_flag();
+			const term = e ? e.target.value : field.$input.val();
+			const pos_profile = me.events.get_frm?.()?.doc?.pos_profile || me.pos_profile;
+			const mem = window.nozom_pos?.offline?.memory_customers;
+			const snap = window.nozom_pos?.offline?.customer_snapshot;
+			const settings = window.cur_pos?.settings || me.settings || {};
+			let memory_ready = false;
+			if (mem?.is_ready_for_scope && snap?.resolve_scope_parts) {
+				const parts = snap.resolve_scope_parts({
+					pos_profile,
+					company: window.cur_pos?.company || settings.company || "",
+					settings,
+				});
+				memory_ready = mem.is_ready_for_scope(snap.scope_key(parts));
+			}
+
+			// Stage 13: after complete customer init, master search is local-only (online+offline).
+			if (memory_ready) {
+				Promise.resolve(
+					nozom_pos.offline.customer_store.search({
+						pos_profile,
+						search_term: term,
+						limit: 40,
+					})
+				).then((rows) => {
+					const list = (rows || []).map((r) => {
+						const normalized = nozom_pos.offline.customer_store?.normalize_customer
+							? nozom_pos.offline.customer_store.normalize_customer(r, pos_profile)
+							: r;
+						return {
+							value: normalized.name,
+							label: normalized.customer_name || normalized.name,
+							description: [normalized.mobile_no, normalized.tax_id, normalized.email_id]
+								.filter(Boolean)
+								.join(" · "),
+						};
+					});
+					list.push({
+						html:
+							"<span class='link-option'><i class='fa fa-plus' style='margin-right: 5px;'></i> " +
+							__("Create a new {0}", [__("Customer")]) +
+							"</span>",
+						label: __("Create a new {0}", [__("Customer")]),
+						value: "create_new__link_option",
+						action: () => me.open_new_customer_dialog(),
+					});
+					field.awesomplete.list = list;
+				});
+				return;
+			}
+
 			const online = !window.nozom_pos?.offline?.network || nozom_pos.offline.network.is_online();
 			if (online) {
 				return original_on_input(e);
 			}
 
-			const term = e ? e.target.value : field.$input.val();
-			const pos_profile = me.events.get_frm?.()?.doc?.pos_profile || me.pos_profile;
 			Promise.resolve(
 				nozom_pos.offline.catalog.search_customers({
 					pos_profile,
@@ -1181,7 +1232,20 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 			null;
 
 		let addr = await store.pick_default(pos_profile, customer, preferred_name);
-		if (!addr && (!window.nozom_pos?.offline?.network || nozom_pos.offline.network.is_online())) {
+		const mem = window.nozom_pos?.offline?.memory_customers;
+		const snap = window.nozom_pos?.offline?.customer_snapshot;
+		const settings = window.cur_pos?.settings || this.settings || {};
+		let memory_ready = false;
+		if (mem?.is_ready_for_scope && snap?.resolve_scope_parts) {
+			const parts = snap.resolve_scope_parts({
+				pos_profile,
+				company: window.cur_pos?.company || settings.company || "",
+				settings,
+			});
+			memory_ready = mem.is_ready_for_scope(snap.scope_key(parts));
+		}
+		// Stage 13: when master addresses are in memory, never hit address-list RPCs.
+		if (!addr && !memory_ready && (!window.nozom_pos?.offline?.network || nozom_pos.offline.network.is_online())) {
 			await this.refresh_customer_addresses(customer);
 			addr = await store.pick_default(pos_profile, customer, preferred_name);
 		}
@@ -1194,6 +1258,19 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 		const online = !window.nozom_pos?.offline?.network || nozom_pos.offline.network.is_online();
 		if (!online || !customer || nozom_pos.offline.customer_store?.is_local_id?.(customer)) {
 			return;
+		}
+		const mem = window.nozom_pos?.offline?.memory_customers;
+		const snap = window.nozom_pos?.offline?.customer_snapshot;
+		const settings = window.cur_pos?.settings || this.settings || {};
+		if (mem?.is_ready_for_scope && snap?.resolve_scope_parts) {
+			const parts = snap.resolve_scope_parts({
+				pos_profile,
+				company: window.cur_pos?.company || settings.company || "",
+				settings,
+			});
+			if (mem.is_ready_for_scope(snap.scope_key(parts))) {
+				return;
+			}
 		}
 		try {
 			const r = await frappe.call({
@@ -1220,7 +1297,8 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 
 		if (!online) {
 			return Promise.resolve(
-				nozom_pos.offline.customer_store?.get?.(pos_profile, customer) ||
+				nozom_pos.offline.memory_customers?.get?.(customer) ||
+					nozom_pos.offline.customer_store?.get?.(pos_profile, customer) ||
 					nozom_pos.offline.catalog?.get_customer?.(pos_profile, customer)
 			).then((cached) => {
 				this.customer_info = {
@@ -2028,6 +2106,7 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 	}
 
 	update_customer_section() {
+		if (!this.events.get_frm?.()?.doc) return;
 		const me = this;
 		const info = this.customer_info || {};
 		const { customer, customer_name, image } = info;
@@ -2129,6 +2208,13 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 			this.render_customer_actions();
 			this.bind_customer_header_actions();
 		} else {
+			const frm = this.events.get_frm?.();
+
+			if (frm?.doc?.customer) {
+				// Customer already assigned; details may still be loading.
+				return;
+			}
+
 			this.reset_customer_selector();
 		}
 	}
@@ -2424,6 +2510,7 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 
 	update_totals_section(frm) {
 		if (!frm) frm = this.events.get_frm();
+		if (!frm?.doc) return;
 
 		this.render_net_total(frm.doc.net_total);
 		this.render_total_item_qty(frm.doc.items);
@@ -2726,109 +2813,59 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 		this.highlight_checkout_btn(no_of_cart_items > 0);
 
 		this.update_empty_cart_section(no_of_cart_items);
+        this.renumber_cart_lines();
 	}
 
 	render_cart_item(item_data, $item_to_update) {
-		if (!item_data) return;
 		const currency = this.events.get_frm().doc.currency;
-		const me = this;
 
-		if (!$item_to_update.length) {
+		if (!$item_to_update?.length) {
 			this.$cart_items_wrapper.append(
-				`<div class="cart-item-wrapper" data-row-name="${escape(item_data.name)}"></div>
-				<div class="seperator"></div>`
+				`<div class="cart-item-wrapper"
+					data-row-name="${escape(item_data.name)}"></div>`
 			);
 			$item_to_update = this.get_cart_item(item_data);
 		}
 
-		$item_to_update.html(
-			`${get_item_image_html()}
-			<div class="item-name-desc">
-				<div class="item-name">
-					${item_data.item_name}
-				</div>
-				${get_description_html()}
-				${get_notes_html()}
+		const safe = (v) =>
+			frappe.utils.escape_html(String(v ?? ""));
+
+		$item_to_update.html(`
+			<div class="cart-line-serial"></div>
+
+			<div class="cart-line-name item-name"
+				title="${safe(item_data.item_name)}">
+				<div class="cart-line-product-name">
+                    ${safe(item_data.item_name || item_data.item_code)}
+                </div>
+
 			</div>
-			${get_rate_discount_html()}`
-		);
 
-		set_dynamic_rate_header_width();
+			<div class="item-qty cart-line-qty" dir="ltr">
+				<span>${safe(item_data.qty ?? 0)} ${safe(item_data.uom)}</span>
+			</div>
 
-		function set_dynamic_rate_header_width() {
-			const rate_cols = Array.from(me.$cart_items_wrapper.find(".item-rate-amount"));
-			me.$cart_header.find(".rate-amount-header").css("width", "");
-			me.$cart_items_wrapper.find(".item-rate-amount").css("width", "");
-			let max_width = rate_cols.reduce((max_width, elm) => {
-				if ($(elm).width() > max_width) max_width = $(elm).width();
-				return max_width;
-			}, 0);
+			<div class="item-rate cart-line-rate" dir="ltr">
+				${format_currency(item_data.rate ?? 0, currency)}
+			</div>
 
-			max_width += 1;
-			if (max_width == 1) max_width = "";
+			<div class="item-amount cart-line-total" dir="ltr">
+				${format_currency(item_data.amount ?? 0, currency)}
+			</div>
+${item_data.notes ? `
+                    <div class="cart-line-notes">${safe(String(item_data.notes || "").trim())}</div>
+                ` : ""}
+		`);
 
-			me.$cart_header.find(".rate-amount-header").css("width", max_width);
-			me.$cart_items_wrapper.find(".item-rate-amount").css("width", max_width);
-		}
+		this.renumber_cart_lines();
+	}
 
-		function get_rate_discount_html() {
-			if (item_data.rate && item_data.amount && item_data.rate !== item_data.amount) {
-				return `
-					<div class="item-qty-rate">
-						<div class="item-qty"><span>${item_data.qty || 0} ${item_data.uom}</span></div>
-						<div class="item-rate-amount">
-							<div class="item-rate">${format_currency(item_data.amount, currency)}</div>
-							<div class="item-amount">${format_currency(item_data.rate, currency)}</div>
-						</div>
-					</div>`;
-			} else {
-				return `
-					<div class="item-qty-rate">
-						<div class="item-qty"><span>${item_data.qty || 0} ${item_data.uom}</span></div>
-						<div class="item-rate-amount">
-							<div class="item-rate">${format_currency(item_data.rate, currency)}</div>
-						</div>
-					</div>`;
-			}
-		}
-
-		function get_description_html() {
-			if (item_data.description) {
-				if (item_data.description.indexOf("<div>") != -1) {
-					try {
-						item_data.description = $(item_data.description).text();
-					} catch (error) {
-						item_data.description = item_data.description
-							.replace(/<div>/g, " ")
-							.replace(/<\/div>/g, " ")
-							.replace(/ +/g, " ");
-					}
-				}
-				item_data.description = frappe.ellipsis(item_data.description, 45);
-				return `<div class="item-desc">${item_data.description}</div>`;
-			}
-			return ``;
-		}
-
-		function get_notes_html() {
-			if (!item_data.notes) return ``;
-			const notes = frappe.ellipsis(frappe.utils.escape_html(cstr(item_data.notes)), 60);
-			return `<div class="item-notes">${notes}</div>`;
-		}
-
-		function get_item_image_html() {
-			const { image, item_name } = item_data;
-			if (!me.hide_images && image) {
-				return `
-					<div class="item-image">
-						<img
-							onerror="cur_pos.cart.handle_broken_image(this)"
-							src="${image}" alt="${frappe.get_abbr(item_name)}"">
-					</div>`;
-			} else {
-				return `<div class="item-image item-abbr">${frappe.get_abbr(item_name)}</div>`;
-			}
-		}
+	renumber_cart_lines() {
+		this.$cart_items_wrapper
+			.find(".cart-item-wrapper")
+			.each(function (index) {
+				$(this).find(".cart-line-serial").text(index + 1);
+			});
 	}
 
 	handle_broken_image($img) {
@@ -2883,7 +2920,7 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 		no_of_cart_items > 0 &&
 			$no_item_element &&
 			$no_item_element.remove() &&
-			this.$cart_header.css("display", "flex");
+			this.$cart_header.css("display", "grid");
 
 		no_of_cart_items === 0 && !$no_item_element.length && this.make_no_items_placeholder();
 	}
@@ -3290,8 +3327,23 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 		this.attach_refresh_field_event(frm);
 		this._committed_customer = this.normalize_customer_ref(frm.doc.customer) || null;
 
-		this.fetch_customer_details(frm.doc.customer).then(async () => {
-			await this.load_default_address_for_customer(frm.doc.customer, frm.doc.shipping_address_name || frm.doc.customer_address);
+		const invoice_doc = frm.doc;
+		const invoice_customer = invoice_doc.customer;
+
+		const customer_is_current = () =>
+			this.events.get_frm?.()?.doc === invoice_doc &&
+			invoice_doc.customer === invoice_customer;
+
+		const customer_ready = this.fetch_customer_details(invoice_customer).then(async () => {
+			if (!customer_is_current()) return;
+			if (invoice_customer) {
+				await this.load_default_address_for_customer(
+					invoice_customer,
+					invoice_doc.shipping_address_name || invoice_doc.customer_address
+				);
+			}
+
+			if (!customer_is_current()) return;
 			this._committed_customer = this.normalize_customer_ref(frm.doc.customer) || this._committed_customer;
 			this.events.customer_details_updated(this.customer_info);
 			this.update_customer_section();
@@ -3321,6 +3373,8 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 		}
 
 		this.toggle_component(true);
+
+		return customer_ready;
 	}
 
 	toggle_component(show) {

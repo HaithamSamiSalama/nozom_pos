@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<title>NOZOM POS Stage 11 — Production Snapshot IndexedDB Harness</title>
+	<style>
+		body { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; margin: 24px; }
+		.pass { color: #0a7a2f; }
+		.fail { color: #a40000; }
+		pre { background: #f6f8fa; padding: 12px; overflow: auto; }
+	</style>
+</head>
+<body>
+	<h1>Stage 11 Production Snapshot IndexedDB Harness</h1>
+	<p>
+		Uses dedicated DB name <code>nozom_pos_stage11_harness</code> —
+		never the cashier DB <code>nozom_pos_offline</code>.
+		Exercises production <code>catalog_snapshot.js</code> lease/activate/generation paths
+		against native IndexedDB transaction completion.
+	</p>
+	<ol id="results"></ol>
+	<pre id="summary"></pre>
+
+	<script>
+		window.cint = (value) => {
+			const number = parseInt(value, 10);
+			return Number.isFinite(number) ? number : 0;
+		};
+		window.flt = (value) => {
+			const number = Number(value);
+			return Number.isFinite(number) ? number : 0;
+		};
+		window.__ = (v) => v;
+		window.frappe = {
+			provide(ns) {
+				const parts = String(ns).split(".");
+				let cursor = window;
+				for (const part of parts) {
+					cursor[part] = cursor[part] || {};
+					cursor = cursor[part];
+				}
+			},
+			session: { user: "harness@example.com" },
+			boot: { sitename: "harness.local" },
+			call: async () => ({ message: {} }),
+		};
+		window.nozom_pos = { offline: {} };
+		frappe.provide("nozom_pos.offline");
+		nozom_pos.offline.network = { is_online: () => true };
+	</script>
+
+	<script>
+		// Real IndexedDB adapter with isolated harness DB name (production API shape).
+		nozom_pos.offline.db = (() => {
+			const DB_NAME = "nozom_pos_stage11_harness";
+			const DB_VERSION = 9;
+			const STORES = [
+				"config",
+				"items",
+				"meta",
+				"tx_queue",
+				"active_cart",
+				"recent_orders",
+				"customers",
+				"item_groups",
+				"customer_queue",
+				"local_drafts",
+				"addresses",
+				"address_queue",
+				"catalog_staging_items",
+				"catalog_staging_groups",
+				"catalog_items",
+				"catalog_groups",
+			];
+			let db_promise = null;
+
+			function open() {
+				if (db_promise) return db_promise;
+				db_promise = new Promise((resolve, reject) => {
+					const request = indexedDB.open(DB_NAME, DB_VERSION);
+					request.onblocked = () => console.warn("harness open blocked");
+					request.onupgradeneeded = (event) => {
+						const db = event.target.result;
+						STORES.forEach((name) => {
+							if (!db.objectStoreNames.contains(name)) {
+								db.createObjectStore(name, { keyPath: "id" });
+							}
+						});
+					};
+					request.onsuccess = () => {
+						const database = request.result;
+						database.onversionchange = () => {
+							try {
+								database.close();
+							} catch (e) {}
+							db_promise = null;
+						};
+						resolve(database);
+					};
+					request.onerror = () => {
+						db_promise = null;
+						reject(request.error || new Error("IndexedDB open failed"));
+					};
+				});
+				return db_promise;
+			}
+
+			function with_stores(store_names, mode, fn) {
+				return open().then(
+					(db) =>
+						new Promise((resolve, reject) => {
+							const tx = db.transaction(store_names, mode);
+							const stores = {};
+							store_names.forEach((name) => {
+								stores[name] = tx.objectStore(name);
+							});
+							let result;
+							try {
+								result = fn(stores, tx);
+							} catch (e) {
+								try {
+									tx.abort();
+								} catch (abortErr) {}
+								reject(e);
+								return;
+							}
+							tx.oncomplete = () => resolve(result);
+							tx.onerror = () => reject(tx.error || new Error("tx failed"));
+							tx.onabort = () => reject(tx.error || new Error("tx aborted"));
+						})
+				);
+			}
+
+			function request_to_promise(request) {
+				return new Promise((resolve, reject) => {
+					request.onsuccess = () => resolve(request.result);
+					request.onerror = () => reject(request.error);
+				});
+			}
+
+			return {
+				DB_NAME,
+				DB_VERSION,
+				STORES,
+				open,
+				async get(store_name, id) {
+					const db = await open();
+					return request_to_promise(
+						db.transaction(store_name, "readonly").objectStore(store_name).get(id)
+					);
+				},
+				async put(store_name, record) {
+					await with_stores([store_name], "readwrite", (stores) => stores[store_name].put(record));
+					return record;
+				},
+				async remove(store_name, id) {
+					await with_stores([store_name], "readwrite", (stores) => stores[store_name].delete(id));
+				},
+				async get_all(store_name) {
+					const db = await open();
+					return request_to_promise(
+						db.transaction(store_name, "readonly").objectStore(store_name).getAll()
+					);
+				},
+				async put_many(store_name, records) {
+					if (!records?.length) return;
+					await with_stores([store_name], "readwrite", (stores) => {
+						records.forEach((record) => stores[store_name].put(record));
+					});
+				},
+				async clear(store_name) {
+					await with_stores([store_name], "readwrite", (stores) => stores[store_name].clear());
+				},
+				async count(store_name) {
+					const db = await open();
+					return request_to_promise(
+						db.transaction(store_name, "readonly").objectStore(store_name).count()
+					);
+				},
+				with_stores,
+			};
+		})();
+	</script>
+
+	<script src="../public/js/offline/catalog_snapshot.js"></script>
+
+	<script>
+		(() => {
+			const results = [];
+			const list = document.getElementById("results");
+			const summary = document.getElementById("summary");
+
+			function check(name, ok, detail) {
+				results.push({ name, ok, detail });
+				const li = document.createElement("li");
+				li.className = ok ? "pass" : "fail";
+				li.textContent = `${ok ? "PASS" : "FAIL"} ${name}${detail ? " — " + detail : ""}`;
+				list.appendChild(li);
+			}
+
+			async function run() {
+				const db_api = nozom_pos.offline.db;
+				const snap = nozom_pos.offline.catalog_snapshot;
+				check("harness DB isolated", db_api.DB_NAME === "nozom_pos_stage11_harness");
+				check("cashier DB name unused", db_api.DB_NAME !== "nozom_pos_offline");
+				check("production snapshot module loaded", Boolean(snap?.activate_snapshot));
+				check("production lease helpers exported", Boolean(snap?._acquire_lease_tx && snap?._assert_lease_still_held));
+
+				const SCOPE = {
+					site: "harness.local",
+					user: "harness@example.com",
+					company: "CO",
+					pos_profile: "POS",
+					warehouse: "WH",
+					price_list: "PL",
+				};
+				const scope_key = snap.scope_key(SCOPE);
+				const snapshot_id = "snap-harness-1";
+
+				// Seed generation rows, then activate via production activate_snapshot
+				// (native IDB oncomplete — no mock queueMicrotask).
+				await db_api.put_many("catalog_items", [
+					{
+						id: snap.catalog_item_id(scope_key, snapshot_id, "ITEM-1", "Nos"),
+						scope_key,
+						snapshot_id,
+						item_code: "ITEM-1",
+						item_name: "One",
+						uom: "Nos",
+						stock_uom: "Nos",
+						conversion_factor: 1,
+						price_list_rate: 5,
+						item_group: "Snacks",
+						barcodes: [],
+					},
+				]);
+				await db_api.put_many("catalog_groups", [
+					{
+						id: snap.catalog_group_id(scope_key, snapshot_id, "Snacks"),
+						scope_key,
+						snapshot_id,
+						name: "Snacks",
+						parent_item_group: "All Item Groups",
+						is_group: 0,
+					},
+				]);
+
+				const activated = await snap.activate_snapshot(
+					{
+						snapshot_id,
+						scope: scope_key,
+						site: SCOPE.site,
+						user: SCOPE.user,
+						company: SCOPE.company,
+						pos_profile: SCOPE.pos_profile,
+						warehouse: SCOPE.warehouse,
+						price_list: SCOPE.price_list,
+						catalog_revision: "rev-harness",
+						eligibility_revision: "elig-harness",
+						hide_unavailable_items: 0,
+						item_group_mode: "unrestricted",
+					},
+					{ item_count: 1, group_count: 1, barcode_count: 0, total_count: 1 },
+					null
+				);
+				check("native activate_snapshot completed", activated?.status === "complete");
+
+				const gen = await snap.get_active_generation(scope_key);
+				check("get_active_generation txn ready", gen.complete === true && gen.items.length === 1);
+				check("count validation accepts matching counts", gen.items.length === 1);
+
+				// Corrupt count → readiness rejected.
+				const meta = await snap.get_active_meta(scope_key);
+				meta.item_count = 99;
+				await db_api.put("meta", meta);
+				const bad = await snap.get_active_generation(scope_key);
+				check("count mismatch fails closed", bad.complete === false || bad.items.length === 0);
+
+				// Restore + lease atomic renew/release on native IDB.
+				meta.item_count = 1;
+				await db_api.put("meta", meta);
+				const lease = await snap._acquire_lease_tx(scope_key, "harness-owner");
+				check("native lease acquire", lease.ok === true);
+				await snap._assert_lease_still_held(scope_key, lease.lease);
+				check("native atomic lease renew", true);
+				await snap._release_lease(scope_key, lease.lease);
+				const lease_row = await db_api.get(
+					"meta",
+					`catalog_lease::${snap.encode_key_part(scope_key)}`
+				);
+				check("native atomic lease release", !lease_row);
+
+				// Cleanup protects in-progress download generation.
+				await db_api.put("meta", {
+					id: `catalog_download::${snap.encode_key_part(scope_key)}`,
+					type: "catalog_download",
+					scope_key,
+					status: "downloading",
+					completion_status: "partial",
+					snapshot_id: "snap-in-progress",
+				});
+				await db_api.put("catalog_items", {
+					id: snap.catalog_item_id(scope_key, "snap-in-progress", "TMP", "Nos"),
+					scope_key,
+					snapshot_id: "snap-in-progress",
+					item_code: "TMP",
+					uom: "Nos",
+				});
+				await snap._cleanup_obsolete_generations(scope_key, [snapshot_id]);
+				const kept = await db_api.get(
+					"catalog_items",
+					snap.catalog_item_id(scope_key, "snap-in-progress", "TMP", "Nos")
+				);
+				check("cleanup keeps in-progress generation", Boolean(kept));
+
+				const db = await db_api.open();
+				db.close();
+				await new Promise((resolve, reject) => {
+					const del = indexedDB.deleteDatabase(db_api.DB_NAME);
+					del.onsuccess = () => resolve(true);
+					del.onerror = () => reject(del.error);
+					del.onblocked = () => resolve(true);
+				});
+				check("harness DB cleaned up", true);
+
+				const failed = results.filter((r) => !r.ok);
+				summary.textContent = `${results.length - failed.length}/${results.length} passed`;
+				if (failed.length) {
+					summary.className = "fail";
+				} else {
+					summary.className = "pass";
+					summary.textContent += "\nPASS Stage 11 production IndexedDB harness";
+				}
+			}
+
+			run().catch((err) => {
+				check("harness crashed", false, String((err && err.message) || err));
+				summary.className = "fail";
+				summary.textContent = String((err && err.stack) || err);
+			});
+		})();
+	</script>
+</body>
+</html>

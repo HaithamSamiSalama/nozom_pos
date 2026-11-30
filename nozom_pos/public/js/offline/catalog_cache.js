@@ -6,12 +6,129 @@ frappe.provide("nozom_pos.offline");
 nozom_pos.offline.catalog = (() => {
 	const db = () => nozom_pos.offline.db;
 
-	function item_id(pos_profile, price_list, item_code, uom) {
+	function enc_part(value) {
+		return encodeURIComponent(String(value ?? ""));
+	}
+
+	function item_id(pos_profile, price_list, item_code, uom, scope_parts = {}) {
+		// Legacy online-cache key — exact scope+user. Never used for immutable snapshot rows.
+		return [
+			"legacy",
+			enc_part(scope_parts.site),
+			enc_part(scope_parts.user),
+			enc_part(scope_parts.company),
+			enc_part(pos_profile),
+			enc_part(scope_parts.warehouse),
+			enc_part(price_list),
+			enc_part(item_code),
+			enc_part(uom),
+		].join("!");
+	}
+
+	function legacy_item_id_compat(pos_profile, price_list, item_code, uom) {
+		// Pre-Stage-07 key format kept readable for migration-era rows only.
 		return `${pos_profile}::${price_list || ""}::${item_code}::${uom || ""}`;
+	}
+
+	function current_scope_parts({ pos_profile, price_list, warehouse, company } = {}) {
+		const frappe_obj = (typeof window !== "undefined" && window.frappe) || globalThis.frappe || frappe;
+		const loc = (typeof window !== "undefined" && window.location) || globalThis.location;
+		const config_wh = warehouse;
+		return {
+			site: frappe_obj?.boot?.sitename || loc?.hostname || "",
+			user: frappe_obj?.session?.user || "",
+			company: company || "",
+			pos_profile: pos_profile || "",
+			warehouse: config_wh || "",
+			price_list: price_list || "",
+		};
+	}
+
+	async function resolve_scope_key({ pos_profile, price_list, warehouse, company } = {}) {
+		const config = pos_profile ? await get_pos_config(pos_profile) : null;
+		const parts = current_scope_parts({
+			pos_profile,
+			price_list: price_list || config?.price_list || "",
+			warehouse:
+				warehouse || config?.warehouse || config?.settings?.warehouse || "",
+			company: company || config?.company || config?.settings?.company || "",
+		});
+		const snap = nozom_pos.offline.catalog_snapshot;
+		if (snap?.scope_key) return { scope: snap.scope_key(parts), parts };
+		return {
+			scope: [
+				parts.site,
+				parts.user,
+				parts.company,
+				parts.pos_profile,
+				parts.warehouse,
+				parts.price_list,
+			].join("::"),
+			parts,
+		};
 	}
 
 	function recent_id(doctype, name) {
 		return `${doctype}::${name}`;
+	}
+
+	/** Empty / All Items / root label — do not restrict by group. */
+	function is_unrestricted_item_group(item_group) {
+		const group = String(item_group || "").trim();
+		if (!group) return true;
+		const normalized = group.toLowerCase();
+		return (
+			normalized === "all items" ||
+			normalized === "all item groups" ||
+			normalized === "all item group"
+		);
+	}
+
+	/**
+	 * Expand a selected group to itself + descendants using cached parent links.
+	 * Incomplete hierarchy data still always includes the selected group name.
+	 */
+	function expand_group_names(groups, selected) {
+		const root = String(selected || "").trim();
+		const allowed = new Set();
+		if (!root) return allowed;
+		allowed.add(root);
+
+		const by_parent = new Map();
+		(groups || []).forEach((g) => {
+			const name = String(g?.name || "").trim();
+			if (!name) return;
+			const parent = String(g.parent_item_group || "").trim();
+			if (!by_parent.has(parent)) by_parent.set(parent, []);
+			by_parent.get(parent).push(name);
+		});
+
+		const queue = [root];
+		while (queue.length) {
+			const current = queue.shift();
+			for (const child of by_parent.get(current) || []) {
+				if (allowed.has(child)) continue;
+				allowed.add(child);
+				queue.push(child);
+			}
+		}
+		return allowed;
+	}
+
+	/**
+	 * Fail-closed group filter for offline/cache rows.
+	 * Missing item_group metadata never yields an unfiltered result for a specific group.
+	 */
+	function filter_rows_by_item_group(rows, item_group, groups = []) {
+		if (is_unrestricted_item_group(item_group)) {
+			return Array.isArray(rows) ? [...rows] : [];
+		}
+		const allowed = expand_group_names(groups, item_group);
+		return (rows || []).filter((row) => {
+			const row_group = String(row?.item_group || "").trim();
+			if (!row_group) return false;
+			return allowed.has(row_group);
+		});
 	}
 
 	async function save_pos_config({
@@ -91,7 +208,8 @@ nozom_pos.offline.catalog = (() => {
 				},
 			});
 			const map = {};
-			(r.message || []).forEach((row) => {
+			const rows = Array.isArray(r.message) ? r.message : [];
+			rows.forEach((row) => {
 				map[row.name] = row;
 			});
 			(items || []).forEach((item) => {
@@ -106,7 +224,11 @@ nozom_pos.offline.catalog = (() => {
 		return items;
 	}
 
-	async function cache_items({ pos_profile, price_list, items, warehouse }) {
+	async function cache_items({ pos_profile, price_list, items, warehouse, company }) {
+		/**
+		 * Legacy online-response cache only.
+		 * Never writes/deletes immutable catalog_items / catalog_groups generations.
+		 */
 		if (!pos_profile || !items?.length) return 0;
 
 		await enrich_serial_batch_flags(items);
@@ -114,21 +236,35 @@ nozom_pos.offline.catalog = (() => {
 		const cached_at = new Date().toISOString();
 		const config = await get_pos_config(pos_profile);
 		const wh = warehouse || config?.warehouse || config?.settings?.warehouse || "";
+		const { scope, parts } = await resolve_scope_key({
+			pos_profile,
+			price_list,
+			warehouse: wh,
+			company: company || config?.company || config?.settings?.company || "",
+		});
 
 		const records = items
 			.filter((item) => item && item.item_code)
 			.map((item) => ({
-				id: item_id(pos_profile, price_list, item.item_code, item.uom),
+				id: item_id(pos_profile, price_list, item.item_code, item.uom, parts),
 				pos_profile,
 				price_list: price_list || "",
 				warehouse: wh,
+				site: parts.site,
+				user: parts.user,
+				company: parts.company,
+				scope_key: scope,
 				item_code: item.item_code,
 				item_name: item.item_name || item.item_code,
 				item_group: item.item_group || "",
 				description: item.description || "",
 				uom: item.uom || item.stock_uom || "",
 				stock_uom: item.stock_uom || item.uom || "",
-				conversion_factor: flt(item.conversion_factor) || 1,
+				sales_uom: item.sales_uom || item.stock_uom || item.uom || "",
+				conversion_factor:
+					item.conversion_factor == null ? null : flt(item.conversion_factor),
+				uoms: Array.isArray(item.uoms) ? item.uoms : [],
+				item_prices: Array.isArray(item.item_prices) ? item.item_prices : [],
 				price_list_rate: item.price_list_rate,
 				currency: item.currency,
 				actual_qty: item.actual_qty,
@@ -137,41 +273,174 @@ nozom_pos.offline.catalog = (() => {
 				has_batch_no: cint(item.has_batch_no),
 				item_image: item.item_image || item.image || null,
 				barcode: item.barcode || "",
+				barcodes: Array.isArray(item.barcodes) ? item.barcodes : [],
 				batch_no: item.batch_no || "",
 				serial_no: item.serial_no || "",
 				cached_at,
+				_legacy_online: true,
+				_immutable: false,
 			}));
 
 		await db().put_many("items", records);
 		await db().put("meta", {
-			id: `items_sync::${pos_profile}::${price_list || ""}`,
+			id: `legacy_items_sync::${pos_profile}::${price_list || ""}`,
 			pos_profile,
 			price_list: price_list || "",
 			count: records.length,
 			cached_at,
+			legacy: true,
 		});
 
 		return records.length;
 	}
 
-	async function get_cached_item({ pos_profile, price_list, item_code, uom }) {
-		if (!item_code) return null;
-		const id = item_id(pos_profile, price_list, item_code, uom);
-		let row = await db().get("items", id);
-		if (row) return row;
+	function legacy_row_matches_scope(row, parts, { require_user = true } = {}) {
+		if (!row || row._immutable) return false;
+		if ((row.site || "") !== (parts.site || "")) return false;
+		if ((row.company || "") !== (parts.company || "")) return false;
+		if ((row.pos_profile || "") !== (parts.pos_profile || "")) return false;
+		if ((row.warehouse || "") !== (parts.warehouse || "")) return false;
+		if ((row.price_list || "") !== (parts.price_list || "")) return false;
+		if (require_user) {
+			if (!row.user || !parts.user || row.user !== parts.user) return false;
+		}
+		return true;
+	}
 
+	async function get_cached_item({
+		pos_profile,
+		price_list,
+		item_code,
+		uom,
+		warehouse,
+		company,
+	}) {
+		if (!item_code) return null;
+
+		const { scope, parts } = await resolve_scope_key({
+			pos_profile,
+			price_list,
+			warehouse,
+			company,
+		});
+
+		// 1) Prefer immutable active snapshot for the exact current scope.
+		try {
+			const snap = nozom_pos.offline.catalog_snapshot;
+			const meta = await snap?.get_active_meta?.(scope);
+			const complete =
+				meta &&
+				(meta.status === "complete" || meta.completion_status === "complete") &&
+				meta.active_snapshot_id;
+			if (complete && snap?.get_active_items) {
+				const active_rows = await snap.get_active_items(scope);
+				// Exact UOM match only — never silently return a wrong-UOM row.
+				const exact = active_rows.find((r) => {
+					if (r.item_code !== item_code) return false;
+					if ((r.price_list || "") !== (price_list || parts.price_list || "")) return false;
+					if (parts.user && r.user && r.user !== parts.user) return false;
+					if (uom) return (r.uom || "") === uom;
+					return true;
+				});
+				// Complete snapshot is authoritative even when the item/UOM is missing.
+				return exact || null;
+			}
+		} catch (e) {
+			/* fall through to legacy when no complete snapshot */
+		}
+
+		// 2) Legacy online cache — exact key + full scope+user.
+		// No cross-price-list fallback. No cross-UOM fallback.
+		const id = item_id(pos_profile, price_list, item_code, uom, parts);
+		let row = await db().get("items", id);
+		if (row && legacy_row_matches_scope(row, parts)) return row;
+
+		const compat = legacy_item_id_compat(pos_profile, price_list, item_code, uom);
+		row = await db().get("items", compat);
+		if (row && legacy_row_matches_scope(row, parts)) return row;
+
+		if (!price_list) return null;
 		const all = await db().get_all("items");
 		return (
 			all.find(
 				(r) =>
-					r.pos_profile === pos_profile &&
+					legacy_row_matches_scope(r, parts) &&
 					r.item_code === item_code &&
-					(!price_list || !r.price_list || r.price_list === price_list) &&
-					(!uom || !r.uom || r.uom === uom)
-			) ||
-			all.find((r) => r.pos_profile === pos_profile && r.item_code === item_code) ||
-			null
+					(!uom || r.uom === uom)
+			) || null
 		);
+	}
+
+	function barcode_haystack(row) {
+		const parts = [row.barcode || ""];
+		(row.barcodes || []).forEach((b) => {
+			if (typeof b === "string") parts.push(b);
+			else if (b?.barcode) parts.push(b.barcode);
+		});
+		return parts.join(" ");
+	}
+
+	async function should_hide_unavailable(pos_profile, price_list) {
+		const config = await get_pos_config(pos_profile);
+		if (cint(config?.settings?.hide_unavailable_items)) return true;
+		try {
+			const { scope } = await resolve_scope_key({
+				pos_profile,
+				price_list: price_list || config?.price_list || "",
+				warehouse: config?.warehouse || config?.settings?.warehouse || "",
+				company: config?.company || config?.settings?.company || "",
+			});
+			const snap = nozom_pos.offline.catalog_snapshot;
+			const meta = await snap?.get_active_meta?.(scope);
+			return Boolean(cint(meta?.hide_unavailable_items));
+		} catch (e) {
+			return false;
+		}
+	}
+
+	async function load_search_rows({ pos_profile, price_list, warehouse, company }) {
+		const { scope, parts } = await resolve_scope_key({
+			pos_profile,
+			price_list,
+			warehouse,
+			company,
+		});
+		const snap = nozom_pos.offline.catalog_snapshot;
+		if (snap?.get_active_meta) {
+			const meta = await snap.get_active_meta(scope);
+			const complete =
+				meta &&
+				(meta.status === "complete" || meta.completion_status === "complete") &&
+				meta.active_snapshot_id;
+			if (complete) {
+				// Empty complete snapshot is authoritative — never resurrect legacy rows.
+				const active = (await snap.get_active_items?.(scope)) || [];
+				const groups = (await snap.get_active_groups?.(scope)) || [];
+				return {
+					rows: active,
+					groups,
+					from_snapshot: true,
+					scope,
+					parts,
+					meta,
+				};
+			}
+		}
+		// Legacy incomplete caches are never treated as a complete authorized snapshot.
+		const all = await db().get_all("items");
+		const rows = all.filter((row) => legacy_row_matches_scope(row, { ...parts, pos_profile, price_list: price_list || parts.price_list }));
+		return {
+			rows,
+			groups: await get_item_groups(pos_profile, {
+				price_list,
+				warehouse,
+				company,
+				allow_legacy: true,
+			}),
+			from_snapshot: false,
+			scope,
+			parts,
+		};
 	}
 
 	async function search_items({
@@ -181,27 +450,36 @@ nozom_pos.offline.catalog = (() => {
 		item_group = "",
 		start = 0,
 		page_length = 40,
+		warehouse = "",
+		company = "",
 	}) {
-		const all = await db().get_all("items");
+		const loaded = await load_search_rows({
+			pos_profile,
+			price_list,
+			warehouse,
+			company,
+		});
 		const term = (search_term || "").toLowerCase().trim();
-		const group = (item_group || "").trim();
+		const hide_unavailable = await should_hide_unavailable(pos_profile, price_list);
 
-		let rows = all.filter((row) => {
+		let rows = loaded.rows.filter((row) => {
 			if (row.pos_profile !== pos_profile) return false;
-			if (price_list && row.price_list && row.price_list !== price_list) return false;
+			if ((row.price_list || "") !== (price_list || "")) return false;
+			// Display-only stock filter — master snapshot still retains zero-qty rows.
+			if (hide_unavailable && cint(row.is_stock_item) && flt(row.actual_qty) <= 0) {
+				return false;
+			}
 			if (!term) return true;
 
-			const hay = `${row.item_code || ""} ${row.item_name || ""} ${row.barcode || ""} ${
+			const hay = `${row.item_code || ""} ${row.item_name || ""} ${barcode_haystack(row)} ${
 				row.description || ""
 			}`.toLowerCase();
 			return hay.includes(term);
 		});
 
-		if (group) {
-			const has_groups = rows.some((row) => row.item_group);
-			if (has_groups) {
-				rows = rows.filter((row) => row.item_group === group);
-			}
+		// Specific groups fail closed — never skip filtering when metadata is missing.
+		if (!is_unrestricted_item_group(item_group)) {
+			rows = filter_rows_by_item_group(rows, item_group, loaded.groups || []);
 		}
 
 		// Stable cashier order — never reshuffle by cache timestamp.
@@ -218,27 +496,39 @@ nozom_pos.offline.catalog = (() => {
 
 		const start_idx = cint(start) || 0;
 		const limit = cint(page_length) || 40;
-		return rows.slice(start_idx, start_idx + limit).map((row) => ({
-			item_code: row.item_code,
-			item_name: row.item_name,
-			description: row.description,
-			stock_uom: row.stock_uom,
-			item_image: row.item_image,
-			is_stock_item: row.is_stock_item,
-			has_serial_no: row.has_serial_no,
-			has_batch_no: row.has_batch_no,
-			price_list_rate: row.price_list_rate,
-			currency: row.currency,
-			uom: row.uom,
-			conversion_factor: row.conversion_factor || 1,
-			batch_no: row.batch_no,
-			serial_no: row.serial_no,
-			barcode: row.barcode,
-			actual_qty: row.actual_qty,
-			item_group: row.item_group,
-			warehouse: row.warehouse,
-			_from_cache: true,
-		}));
+		return rows.slice(start_idx, start_idx + limit).map((row) => {
+			const conversion_missing = Boolean(
+				row.conversion_missing || row.conversion_factor == null
+			);
+			return {
+				item_code: row.item_code,
+				item_name: row.item_name,
+				description: row.description,
+				stock_uom: row.stock_uom,
+				sales_uom: row.sales_uom,
+				item_image: row.item_image,
+				is_stock_item: row.is_stock_item,
+				has_serial_no: row.has_serial_no,
+				has_batch_no: row.has_batch_no,
+				price_list_rate: row.price_list_rate,
+				currency: row.currency,
+				uom: row.uom,
+				// Never invent conversion_factor 1 for missing conversions.
+				conversion_factor: conversion_missing ? null : row.conversion_factor,
+				conversion_missing,
+				uoms: row.uoms || [],
+				batch_no: row.batch_no,
+				serial_no: row.serial_no,
+				barcode: row.barcode,
+				barcodes: row.barcodes || [],
+				ambiguous_barcodes: row.ambiguous_barcodes || [],
+				actual_qty: row.actual_qty,
+				item_group: row.item_group,
+				warehouse: row.warehouse,
+				_from_cache: true,
+				_from_snapshot: Boolean(loaded.from_snapshot),
+			};
+		});
 	}
 
 	async function cache_recent_orders(invoices, pos_profile) {
@@ -249,6 +539,7 @@ nozom_pos.offline.catalog = (() => {
 			pos_profile: pos_profile || "",
 			doctype: inv.doctype || "POS Invoice",
 			name: inv.name,
+			nozom_pos_opening_entry: inv.nozom_pos_opening_entry || "",
 			customer: inv.customer,
 			customer_name: inv.customer_name || inv.customer,
 			nozom_order_number: inv.nozom_order_number || "",
@@ -282,6 +573,7 @@ nozom_pos.offline.catalog = (() => {
 			id: recent_id(doc.doctype, doc.name),
 			doctype: doc.doctype,
 			name: doc.name,
+			nozom_pos_opening_entry: doc.nozom_pos_opening_entry || "",
 			customer: doc.customer,
 			customer_name: doc.customer_name || doc.customer,
 			nozom_order_number: doc.nozom_order_number || "",
@@ -328,6 +620,8 @@ nozom_pos.offline.catalog = (() => {
 		pos_profile = "",
 		from_date = "",
 		to_date = "",
+		current_period_only = false,
+		pos_opening_entry = "",
 	} = {}) {
 		const all = await db().get_all("recent_orders");
 		const term = (search_term || "").toLowerCase().trim();
@@ -350,9 +644,27 @@ nozom_pos.offline.catalog = (() => {
 				rows = rows.filter((r) => cint(r.is_return));
 			} else if (status === "Draft") {
 				rows = rows.filter((r) => cint(r.docstatus) === 0);
+			} else if (status === "Partly Paid" || status === "Unpaid") {
+				rows = rows.filter((r) => {
+					const total = Math.max(0, Number(r.grand_total || 0));
+					const paid = Math.max(0, Number(r.paid_amount || 0));
+					const outstanding = Math.max(0, Number(r.outstanding_amount || 0));
+					const due = (r.doctype === "POS Invoice" && String(r.status) === "Consolidated")
+						? Math.max(0, total - paid) : outstanding;
+					if (total <= 0.005 || due <= 0.005 || Number(r.docstatus) === 0 || Number(r.is_return)) return false;
+					const partPaid = paid > 0.005 || (total - due) > 0.005;
+					return status === "Partly Paid" ? partPaid : !partPaid;
+				});
 			} else {
 				rows = rows.filter((r) => String(r.status || "") === status);
 			}
+		}
+
+		if (current_period_only) {
+			rows = pos_opening_entry ? rows.filter((r) =>
+				r.doctype === "POS Invoice" &&
+				String(r.nozom_pos_opening_entry || "") === String(pos_opening_entry)
+			) : [];
 		}
 
 		if (from_date || to_date) {
@@ -489,28 +801,72 @@ nozom_pos.offline.catalog = (() => {
 	}
 
 	async function cache_item_groups(pos_profile, groups) {
+		/**
+		 * Legacy UI/group list cache only — never mutates immutable catalog_groups.
+		 */
 		const cached_at = new Date().toISOString();
+		const { scope, parts } = await resolve_scope_key({ pos_profile });
 		const records = (groups || []).map((g) => ({
-			id: `${pos_profile}::${g.name}`,
+			id: [
+				"legacy_group",
+				enc_part(parts.site),
+				enc_part(parts.user),
+				enc_part(parts.company),
+				enc_part(pos_profile),
+				enc_part(parts.warehouse),
+				enc_part(parts.price_list),
+				enc_part(g.name),
+			].join("!"),
 			pos_profile,
+			scope_key: scope,
+			site: parts.site,
+			user: parts.user,
+			company: parts.company,
+			warehouse: parts.warehouse,
+			price_list: parts.price_list,
 			name: g.name,
 			parent_item_group: g.parent_item_group || "",
 			is_group: cint(g.is_group),
 			cached_at,
+			_legacy_online: true,
+			_immutable: false,
 		}));
 		await db().put_many("item_groups", records);
-		await put_meta(`item_groups::${pos_profile}`, {
+		await put_meta(`legacy_item_groups::${scope}`, {
 			pos_profile,
+			scope_key: scope,
 			count: records.length,
 			cached_at,
+			legacy: true,
 		});
 		return records.length;
 	}
 
-	async function get_item_groups(pos_profile) {
+	async function get_item_groups(pos_profile, opts = {}) {
+		const { scope, parts } = await resolve_scope_key({
+			pos_profile,
+			price_list: opts.price_list,
+			warehouse: opts.warehouse,
+			company: opts.company,
+		});
+		const snap = nozom_pos.offline.catalog_snapshot;
+		const meta = await snap?.get_active_meta?.(scope);
+		const complete =
+			meta &&
+			(meta.status === "complete" || meta.completion_status === "complete") &&
+			meta.active_snapshot_id;
+		if (complete) {
+			// Empty complete hierarchy is authoritative — no legacy resurrection.
+			const active = (await snap?.get_active_groups?.(scope)) || [];
+			return active.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+		}
+		if (opts.allow_legacy === false) return [];
+
 		const all = await db().get_all("item_groups");
 		return all
-			.filter((r) => r.pos_profile === pos_profile)
+			.filter((r) =>
+				legacy_row_matches_scope(r, { ...parts, pos_profile, price_list: parts.price_list })
+			)
 			.sort((a, b) => String(a.name).localeCompare(String(b.name)));
 	}
 
@@ -613,5 +969,10 @@ nozom_pos.offline.catalog = (() => {
 		cache_customers,
 		search_customers,
 		get_customer,
+		is_unrestricted_item_group,
+		expand_group_names,
+		filter_rows_by_item_group,
+		resolve_scope_key,
+		item_id,
 	};
 })();

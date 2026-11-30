@@ -90,21 +90,44 @@ nozom_pos.offline.qr = (() => {
 		}
 	}
 
-	function section_html(url, opts = {}) {
+	/**
+	 * Print-format QR image only (matches online print_utils.get_delivery_location_qr_img).
+	 * No headings — the Print Format already owns Delivery Location labels.
+	 */
+	function img_html(url, opts = {}) {
 		const safe = sanitize(url);
 		if (!safe) return "";
 		const png = to_png_data_url(safe, {
 			cell: opts.cell || 6,
-			margin: opts.margin || 2,
+			margin: opts.margin == null ? 2 : opts.margin,
 		});
 		if (!png) return "";
+		// Match online thermal design/dims (28mm). Template .qr may further constrain.
+		return (
+			'<img alt="Delivery Location QR" ' +
+			`src="${png}" ` +
+			'width="112" height="112" ' +
+			'style="width:28mm;height:28mm;image-rendering:pixelated;image-rendering:crisp-edges;" />'
+		);
+	}
+
+	function section_html(url, opts = {}) {
+		const img = img_html(url, opts);
+		if (!img) return "";
 		const label = opts.label || __("Delivery Location");
 		const hint = opts.hint || __("Scan to open location");
 		return `<div class="nozom-location-qr" style="text-align:center;margin-top:10px;">
 			<div style="font-weight:700;margin-bottom:4px;">${frappe.utils.escape_html(label)}</div>
-			<div><img alt="Delivery Location QR" src="${png}" width="112" height="112" style="width:28mm;height:28mm;image-rendering:pixelated;image-rendering:crisp-edges;" /></div>
+			<div>${img}</div>
 			<div style="font-size:11px;color:#555;margin-top:4px;">${frappe.utils.escape_html(hint)}</div>
 		</div>`;
+	}
+
+	/** Narrow trusted marker for print_jinja — only internally generated QR markup. */
+	function trusted_print_html(url, opts = {}) {
+		const html = img_html(url, opts);
+		if (!html) return "";
+		return { __safe: true, __nozom_trusted_qr: true, html };
 	}
 
 	/** Large on-screen QR for cashier / driver scan (offline-capable). */
@@ -122,5 +145,14 @@ nozom_pos.offline.qr = (() => {
 		</div>`;
 	}
 
-	return { is_safe_url, sanitize, to_svg, to_png_data_url, section_html, screen_html };
+	return {
+		is_safe_url,
+		sanitize,
+		to_svg,
+		to_png_data_url,
+		img_html,
+		trusted_print_html,
+		section_html,
+		screen_html,
+	};
 })();

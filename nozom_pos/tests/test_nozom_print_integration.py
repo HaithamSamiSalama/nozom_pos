@@ -1,155 +1,364 @@
 # Copyright (c) 2026, NOZOM and contributors
 # License: MIT
 
-"""NOZOM Print method resolution, fail-closed entitlements, and permit binding."""
+"""NOZOM Print method resolution, Core entitlements, and Ed25519 tickets."""
 
 from __future__ import annotations
 
+import sys
 import time
+import types
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
-import frappe
 
-from nozom_pos.printing.contract import (
-	JOB_TYPE_KITCHEN,
-	JOB_TYPE_RECEIPT,
-	JOB_TYPE_RETURN,
-	STATUS_QUEUED,
-	STATUS_SENT,
-	build_print_job,
-	resolve_job_type,
-	store_job,
-	update_job_status,
-)
-from nozom_pos.printing.entitlement import (
-	check_nozom_print_entitlement,
-	customer_dashboard_billing_url,
-	entitlement_service_configured,
-)
-from nozom_pos.printing.methods import (
-	METHOD_BROWSER,
-	METHOD_NOZOM_PRINT,
-	METHOD_WINDOWS,
-	normalize_printing_method,
-	resolve_printing_method,
-)
-from nozom_pos.printing.permit import issue_print_permit, verify_print_permit
+def _install_frappe():
+	frappe = MagicMock()
+	frappe._ = lambda t, *a, **k: t
+	frappe.utils = types.SimpleNamespace(
+		cint=lambda v: int(float(v or 0)),
+		cstr=lambda v: "" if v is None else str(v),
+		now_datetime=lambda: "2026-11-20 09:00:00",
+		get_url=lambda: "https://demo.nozom.cloud",
+	)
+	frappe.local = SimpleNamespace(site="demo.nozom.cloud", lang="en")
+	conf = MagicMock()
+	conf.get = lambda key, default=None: getattr(conf, key, default)
+	frappe.conf = conf
+	frappe.ValidationError = type("ValidationError", (Exception,), {})
+	frappe.PermissionError = type("PermissionError", (Exception,), {})
+	_store = {}
+
+	class _Cache:
+		def set_value(self, key, value, expires_in_sec=None):
+			_store[key] = value
+
+		def get_value(self, key):
+			return _store.get(key)
+
+	frappe._store = _store
+	frappe.cache = lambda: _Cache()
+	frappe.db = MagicMock()
+	frappe.log_error = MagicMock()
+	frappe.throw = lambda msg, *a, **k: (_ for _ in ()).throw(
+		frappe.ValidationError(str(msg))
+	)
+	sys.modules["frappe"] = frappe
+	sys.modules["frappe.utils"] = frappe.utils
+	return frappe
 
 
 class PrintingMethodTests(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.frappe = _install_frappe()
+		from nozom_pos.printing.methods import (
+			METHOD_BROWSER,
+			METHOD_NOZOM_PRINT,
+			METHOD_WINDOWS,
+			normalize_printing_method,
+			resolve_printing_method,
+		)
+
+		cls.METHOD_BROWSER = METHOD_BROWSER
+		cls.METHOD_WINDOWS = METHOD_WINDOWS
+		cls.METHOD_NOZOM_PRINT = METHOD_NOZOM_PRINT
+		cls.normalize_printing_method = normalize_printing_method
+		cls.resolve_printing_method = resolve_printing_method
+
 	def test_blank_defaults_to_browser(self):
-		self.assertEqual(normalize_printing_method(""), METHOD_BROWSER)
-		self.assertEqual(normalize_printing_method(None), METHOD_BROWSER)
-		self.assertEqual(resolve_printing_method({}), METHOD_BROWSER)
+		n = PrintingMethodTests.normalize_printing_method
+		r = PrintingMethodTests.resolve_printing_method
+		self.assertEqual(n(""), self.METHOD_BROWSER)
+		self.assertEqual(n(None), self.METHOD_BROWSER)
+		self.assertEqual(r({}), self.METHOD_BROWSER)
 
 	def test_aliases(self):
-		self.assertEqual(normalize_printing_method("windows"), METHOD_WINDOWS)
-		self.assertEqual(normalize_printing_method("NOZOM Print"), METHOD_NOZOM_PRINT)
+		n = PrintingMethodTests.normalize_printing_method
+		self.assertEqual(n("windows"), self.METHOD_WINDOWS)
+		self.assertEqual(n("NOZOM Print"), self.METHOD_NOZOM_PRINT)
 
 	def test_unknown_falls_back_to_browser(self):
-		self.assertEqual(normalize_printing_method("laserjet-magic"), METHOD_BROWSER)
+		n = PrintingMethodTests.normalize_printing_method
+		self.assertEqual(n("laserjet-magic"), self.METHOD_BROWSER)
 
 	def test_never_auto_nozom_from_blank_profile(self):
-		self.assertNotEqual(resolve_printing_method({"nozom_printing_method": ""}), METHOD_NOZOM_PRINT)
+		r = PrintingMethodTests.resolve_printing_method
+		self.assertNotEqual(r({"nozom_printing_method": ""}), self.METHOD_NOZOM_PRINT)
 
 
 class EntitlementFailClosedTests(unittest.TestCase):
-	def test_unconfigured_service_denies(self):
-		with patch(
-			"nozom_pos.printing.entitlement.entitlement_service_configured",
-			return_value=False,
-		):
-			result = check_nozom_print_entitlement(site_id="x", pos_profile="POS")
-			self.assertFalse(result.ok)
-			self.assertEqual(result["code"], "ENTITLEMENT_SERVICE_UNAVAILABLE")
-			self.assertTrue(result["renew_required"])
-			self.assertIn("/dashboard/billing", result["billing_url"])
+	@classmethod
+	def setUpClass(cls):
+		cls.frappe = _install_frappe()
+		# Lightweight Core stubs so imports succeed.
+		core = types.ModuleType("nozom_core")
+		integrations = types.ModuleType("nozom_core.integrations")
+		sub = types.ModuleType("nozom_core.integrations.subscription_client")
+		apps = types.ModuleType("nozom_core.integrations.application_entitlements")
+		guard = types.ModuleType("nozom_core.integrations.optional_app_http_guard")
 
-	def test_billing_url_uses_official_path(self):
-		url = customer_dashboard_billing_url()
-		self.assertTrue(url.endswith("/dashboard/billing"))
+		class ApplicationEntitlementV1:
+			def __init__(self, app_id, provisioning_key, status, core, store_type, entitled):
+				self.app_id = app_id
+				self.provisioning_key = provisioning_key
+				self.status = status
+				self.core = core
+				self.store_type = store_type
+				self.entitled = entitled
+
+		class ApplicationEntitlementsContractV1:
+			def __init__(self, contract, applications):
+				self.contract = contract
+				self.applications = applications
+
+			def find_application(self, *keys):
+				wanted = {k for k in keys if k}
+				for row in self.applications:
+					if row.app_id in wanted or row.provisioning_key in wanted:
+						return row
+				return None
+
+		apps.ApplicationEntitlementV1 = ApplicationEntitlementV1
+		apps.ApplicationEntitlementsContractV1 = ApplicationEntitlementsContractV1
+		apps.NOZOM_APP_ENTITLEMENTS_V1 = "NOZOM_APP_ENTITLEMENTS_V1"
+		apps.get_application_entitlements = MagicMock(return_value=None)
+		sub.get_subscription_snapshot = MagicMock()
+		guard.evaluate_optional_app_access = lambda row: None
+
+		sys.modules["nozom_core"] = core
+		sys.modules["nozom_core.integrations"] = integrations
+		sys.modules["nozom_core.integrations.subscription_client"] = sub
+		sys.modules["nozom_core.integrations.application_entitlements"] = apps
+		sys.modules["nozom_core.integrations.optional_app_http_guard"] = guard
+		cls.sub = sub
+		cls.apps = apps
+		cls.ApplicationEntitlementV1 = ApplicationEntitlementV1
+		cls.ApplicationEntitlementsContractV1 = ApplicationEntitlementsContractV1
+
+		from nozom_pos.printing import entitlement as ent_mod
+
+		cls.ent = ent_mod
+
+	def test_blocked_subscription_denies(self):
+		self.sub.get_subscription_snapshot.return_value = MagicMock(
+			blocked=True,
+			status="SUSPENDED",
+			source_available=True,
+			from_cache=False,
+			message="Site blocked",
+			message_ar="الموقع موقوف",
+			action_url=None,
+		)
+		result = self.ent.check_nozom_print_entitlement()
+		self.assertFalse(result.ok)
+		self.assertEqual(result["code"], "SITE_SUBSCRIPTION_BLOCKED")
+
+	def test_billing_url_uses_official_core_path(self):
+		self.sub.get_subscription_snapshot.return_value = MagicMock(
+			action_url=None,
+			blocked=False,
+			status="ACTIVE",
+			source_available=True,
+			from_cache=False,
+		)
+		url = self.ent.customer_dashboard_billing_url()
+		self.assertIn("/dashboard/payments/new", url)
 		self.assertNotIn("renew-print", url)
 
-	def test_no_synthetic_grant_when_unconfigured(self):
-		# Real site config typically has no Cloud entitlement URL yet.
-		if entitlement_service_configured():
-			self.skipTest("entitlement service configured on this site")
-		result = check_nozom_print_entitlement()
+	def test_missing_print_entitlement_fails_closed(self):
+		self.sub.get_subscription_snapshot.return_value = MagicMock(
+			blocked=False,
+			status="ACTIVE",
+			source_available=True,
+			from_cache=False,
+			message=None,
+			message_ar=None,
+			action_url=None,
+		)
+		self.apps.get_application_entitlements.return_value = self.ApplicationEntitlementsContractV1(
+			contract="NOZOM_APP_ENTITLEMENTS_V1",
+			applications=(
+				self.ApplicationEntitlementV1(
+					app_id="pos-pro",
+					provisioning_key="nozom_pos",
+					status="INSTALLED",
+					core=False,
+					store_type="STANDARD",
+					entitled=True,
+				),
+			),
+		)
+		result = self.ent.check_nozom_print_entitlement()
 		self.assertFalse(result.ok)
+		self.assertEqual(result["code"], "NOZOM_PRINT_ENTITLEMENT_MISSING")
+		self.assertTrue(result.get("message_ar"))
+
+	def test_entitled_pos_and_print_allows(self):
+		self.sub.get_subscription_snapshot.return_value = MagicMock(
+			blocked=False,
+			status="ACTIVE",
+			source_available=True,
+			from_cache=False,
+			message=None,
+			message_ar=None,
+			action_url=None,
+		)
+		self.apps.get_application_entitlements.return_value = self.ApplicationEntitlementsContractV1(
+			contract="NOZOM_APP_ENTITLEMENTS_V1",
+			applications=(
+				self.ApplicationEntitlementV1(
+					app_id="pos-pro",
+					provisioning_key="nozom_pos",
+					status="INSTALLED",
+					core=False,
+					store_type="STANDARD",
+					entitled=True,
+				),
+				self.ApplicationEntitlementV1(
+					app_id="nozom-print",
+					provisioning_key="nozom_print",
+					status="INSTALLED",
+					core=False,
+					store_type="STANDARD",
+					entitled=True,
+				),
+			),
+		)
+		result = self.ent.check_nozom_print_entitlement()
+		self.assertTrue(result.ok)
+		self.assertEqual(result["code"], "OK")
 
 
-class PermitAndContractTests(unittest.TestCase):
+class TicketAndContractTests(unittest.TestCase):
+	@classmethod
+	def setUpClass(cls):
+		cls.frappe = _install_frappe()
+		from nozom_pos.printing.contract import (
+			JOB_TYPE_KITCHEN,
+			JOB_TYPE_RECEIPT,
+			JOB_TYPE_RETURN,
+			STATUS_QUEUED,
+			STATUS_SENT,
+			build_print_job,
+			job_for_agent,
+			resolve_job_type,
+			store_job,
+			update_job_status,
+		)
+		from nozom_pos.printing.ticket import (
+			generate_dev_keypair_hex,
+			issue_print_ticket,
+			verify_print_ticket_local,
+		)
+
+		cls.build_print_job = build_print_job
+		cls.job_for_agent = job_for_agent
+		cls.resolve_job_type = resolve_job_type
+		cls.store_job = store_job
+		cls.update_job_status = update_job_status
+		cls.issue_print_ticket = issue_print_ticket
+		cls.verify_print_ticket_local = verify_print_ticket_local
+		cls.generate_dev_keypair_hex = generate_dev_keypair_hex
+		cls.JOB_TYPE_RECEIPT = JOB_TYPE_RECEIPT
+		cls.JOB_TYPE_RETURN = JOB_TYPE_RETURN
+		cls.JOB_TYPE_KITCHEN = JOB_TYPE_KITCHEN
+		cls.STATUS_QUEUED = STATUS_QUEUED
+		cls.STATUS_SENT = STATUS_SENT
+
+	def setUp(self):
+		keys = TicketAndContractTests.generate_dev_keypair_hex()
+		self.frappe.conf.nozom_print_ed25519_private_key_hex = keys["private_key_hex"]
+		self.public_key_hex = keys["public_key_hex"]
+		self.frappe._store.clear()
+
 	def test_job_types(self):
-		self.assertEqual(resolve_job_type(is_return=False, kitchen=False), JOB_TYPE_RECEIPT)
-		self.assertEqual(resolve_job_type(is_return=True, kitchen=False), JOB_TYPE_RETURN)
-		self.assertEqual(resolve_job_type(is_return=False, kitchen=True), JOB_TYPE_KITCHEN)
+		r = TicketAndContractTests.resolve_job_type
+		self.assertEqual(r(is_return=False, kitchen=False), self.JOB_TYPE_RECEIPT)
+		self.assertEqual(r(is_return=True, kitchen=False), self.JOB_TYPE_RETURN)
+		self.assertEqual(r(is_return=False, kitchen=True), self.JOB_TYPE_KITCHEN)
 
-	def test_permit_roundtrip(self):
-		frappe.conf.nozom_print_signing_secret = "test-secret-for-nozom-print-unit"
-		job = build_print_job(
+	def test_ed25519_ticket_roundtrip(self):
+		job = TicketAndContractTests.build_print_job(
 			doctype="POS Invoice",
 			docname="POS-TEST-1",
-			job_type=JOB_TYPE_RECEIPT,
+			job_type=self.JOB_TYPE_RECEIPT,
 			device_id="device-1",
 			pos_profile="POS",
 		)
-		permit = issue_print_permit(
+		ticket = TicketAndContractTests.issue_print_ticket(
 			site_id=job["site_id"],
 			device_id=job["device_id"],
 			job_id=job["job_id"],
 			job_type=job["job_type"],
-			doctype=job["doctype"],
-			docname=job["docname"],
+			document_type=job["document_type"],
+			document_name=job["document_name"],
+			station_id=job["station_id"],
+			printer_id=job["printer_id"],
+			payload_sha256=job["payload"]["sha256"],
 		)
-		job["permit"] = permit
-		ok, reason = verify_print_permit(permit, job=job)
+		job["print_ticket"] = ticket
+		ok, reason = TicketAndContractTests.verify_print_ticket_local(
+			ticket, job=job, public_key_hex=self.public_key_hex
+		)
 		self.assertTrue(ok, reason)
-		self.assertEqual(job["status"], STATUS_QUEUED)
+		self.assertEqual(job["status"], self.STATUS_QUEUED)
 		self.assertFalse(job["paper_confirmed"])
+		self.assertEqual(job["contract_version"], "1")
 
-		store_job(job)
-		updated = update_job_status(job["job_id"], STATUS_SENT)
-		self.assertEqual(updated["status"], STATUS_SENT)
+		agent = TicketAndContractTests.job_for_agent(job)
+		self.assertEqual(agent["contractVersion"], "1")
+		self.assertEqual(agent["documentType"], "POS Invoice")
+		self.assertEqual(agent["payload"]["sha256"], job["payload"]["sha256"])
+		self.assertTrue(agent["printTicket"])
+
+		TicketAndContractTests.store_job(job)
+		updated = TicketAndContractTests.update_job_status(job["job_id"], self.STATUS_SENT)
+		self.assertEqual(updated["status"], self.STATUS_SENT)
 		self.assertFalse(updated["paper_confirmed"])
 
-	def test_expired_permit_rejected(self):
-		frappe.conf.nozom_print_signing_secret = "test-secret-for-nozom-print-unit"
-		job = build_print_job(
+	def test_expired_ticket_rejected(self):
+		job = TicketAndContractTests.build_print_job(
 			doctype="POS Invoice",
 			docname="POS-TEST-2",
-			job_type=JOB_TYPE_RECEIPT,
+			job_type=self.JOB_TYPE_RECEIPT,
 			device_id="device-2",
 		)
-		permit = issue_print_permit(
+		ticket = TicketAndContractTests.issue_print_ticket(
 			site_id=job["site_id"],
 			device_id=job["device_id"],
 			job_id=job["job_id"],
 			job_type=job["job_type"],
-			doctype=job["doctype"],
-			docname=job["docname"],
+			document_type=job["document_type"],
+			document_name=job["document_name"],
+			station_id=job["station_id"],
+			printer_id=job["printer_id"],
+			payload_sha256=job["payload"]["sha256"],
 			ttl_seconds=1,
 		)
-		permit["claims"]["exp"] = int(time.time()) - 5
-		# Re-sign with expired claim so signature matches claims but exp is past.
-		from nozom_pos.printing import permit as permit_mod
-
-		permit["signature"] = __import__("hmac").new(
-			permit_mod._signing_secret(),
-			permit_mod._canonical_payload(permit["claims"]),
-			__import__("hashlib").sha256,
-		).hexdigest()
-		ok, reason = verify_print_permit(permit, job=job)
+		ok, reason = TicketAndContractTests.verify_print_ticket_local(
+			ticket,
+			job=job,
+			public_key_hex=self.public_key_hex,
+			now=int(time.time()) + 120,
+		)
 		self.assertFalse(ok)
 		self.assertEqual(reason, "expired")
 
 
 class AssertPrintableTests(unittest.TestCase):
-	def test_missing_document_blocked(self):
+	@classmethod
+	def setUpClass(cls):
+		cls.frappe = _install_frappe()
+		cls.frappe.db.exists.return_value = False
 		from nozom_pos.printing.contract import assert_document_printable
 
+		cls.assert_document_printable = assert_document_printable
+
+	def test_missing_document_blocked(self):
 		with self.assertRaises(Exception):
-			assert_document_printable("POS Invoice", "NOZOM-PRINT-DOES-NOT-EXIST")
+			self.assert_document_printable("POS Invoice", "NOZOM-PRINT-DOES-NOT-EXIST")
 
 
 if __name__ == "__main__":

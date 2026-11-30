@@ -3053,6 +3053,41 @@ def check_if_return_invoice_linked_with_payment_entry(self):
 from erpnext.accounts.doctype.pos_invoice.pos_invoice import POSInvoice as ERPNextPOSInvoice
 
 class POSInvoice(ERPNextPOSInvoice):
+	def before_insert(self):
+		"""Refuse a second insert for the same durable checkout identity.
+
+		Relies on the existing nozom_idempotency_key column + UNIQUE index.
+		Does not create schema or bypass native accounting.
+		Stage 58: never swallow guard import failures — fail closed.
+		"""
+		key = cstr(self.get("nozom_idempotency_key") or "").strip()
+		if not key:
+			return
+		from nozom_pos.api.offline import _find_by_idempotency_key
+
+		existing = _find_by_idempotency_key(key)
+		if not existing:
+			return
+		if existing.get("collision"):
+			# Authorize before disclosing collision detail.
+			if frappe.session.user == "Guest":
+				frappe.throw(_("Not permitted."), frappe.PermissionError)
+			frappe.throw(
+				_("Multiple invoices share this checkout identity."),
+				title="NOZOM_IDEMPOTENCY_COLLISION",
+			)
+		doctype = existing.get("doctype")
+		name = existing.get("name")
+		if doctype and name and not frappe.has_permission(doctype, "read", doc=name):
+			frappe.throw(_("Not permitted."), frappe.PermissionError)
+		frappe.throw(
+			_("An invoice already exists for this checkout identity ({0} {1}).").format(
+				doctype, name
+			),
+			title="NOZOM_CHECKOUT_IDENTITY_EXISTS",
+			exc=frappe.DuplicateEntryError,
+		)
+
 	def set_pos_fields(self, for_validate=False):
 		profile = super().set_pos_fields(for_validate)
 		# Sync in-memory only — POS Invoice has no disable_rounded_total DocField.

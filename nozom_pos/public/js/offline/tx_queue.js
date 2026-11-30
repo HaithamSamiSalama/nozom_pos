@@ -25,15 +25,15 @@ nozom_pos.offline.tx_queue = (() => {
 
 	async function next_local_receipt_no() {
 		const id = "local_receipt_seq";
-		let meta = null;
-		try {
-			meta = await db().get("meta", id);
-		} catch (e) {
-			meta = null;
+		// Atomic read-modify-write so concurrent tabs cannot reuse a sequence.
+		const outcome = await db().atomic_update("meta", id, (current) => {
+			const seq = cint(current?.seq) + 1;
+			return { id, seq, updated_at: new Date().toISOString() };
+		});
+		const seq = cint(outcome?.record?.seq);
+		if (!seq) {
+			throw new Error(__("Could not allocate local receipt sequence."));
 		}
-		const seq = cint(meta?.seq) + 1;
-		const record = { id, seq, updated_at: new Date().toISOString() };
-		await db().put("meta", record);
 		const day = (frappe.datetime.now_date() || "").replace(/-/g, "");
 		return `LOC-${day}-${String(seq).padStart(5, "0")}`;
 	}
@@ -76,6 +76,18 @@ nozom_pos.offline.tx_queue = (() => {
 		}
 		if (doc.coupon_code) {
 			return { ok: false, reason: __("Coupon sales require an online connection.") };
+		}
+
+		const tax_assessment = nozom_pos.offline?.totals?.tax_mode_assessment?.(doc);
+		if (tax_assessment && tax_assessment.supported === false) {
+			return {
+				ok: false,
+				reason: __(
+					"This tax configuration cannot be calculated offline. Connect to complete the sale."
+				),
+				error_code: "UNSUPPORTED_OFFLINE_TAX_MODE",
+				assessment: tax_assessment,
+			};
 		}
 
 		for (const row of doc.items) {
@@ -123,9 +135,18 @@ nozom_pos.offline.tx_queue = (() => {
 
 	function build_payload(frm, ctx = {}) {
 		const doc = frm.doc;
-		const local_uuid = uuid();
 		const terminal = terminal_id();
-		const idempotency_key = `pos:${ctx.pos_profile || doc.pos_profile}:${terminal}:${local_uuid}`;
+		// Reuse durable checkout identity when already minted (Stage 55).
+		// Never mint a fresh UUID after an online submit was already attempted.
+		const local_uuid =
+			scrub_token(ctx.local_uuid) ||
+			scrub_token(doc._nozom_local_uuid) ||
+			scrub_token(doc.nozom_local_uuid) ||
+			uuid();
+		const idempotency_key =
+			scrub_token(ctx.idempotency_key) ||
+			scrub_token(doc.nozom_idempotency_key) ||
+			`pos:${ctx.pos_profile || doc.pos_profile}:${terminal}:${local_uuid}`;
 
 		// Keep positive payment rows only — zero paid means empty payments list.
 		// Server seeds POS Profile modes with amount 0 when needed (ERPNext validate).
@@ -166,7 +187,9 @@ nozom_pos.offline.tx_queue = (() => {
 			terminal_id: terminal,
 			created_at: new Date().toISOString(),
 			pos_profile: ctx.pos_profile || doc.pos_profile,
-			pos_opening: ctx.pos_opening || null,
+			// Freeze the originating cashier opening at sale creation, not sync time.
+			pos_opening: scrub_token(ctx.pos_opening) || null,
+			nozom_pos_opening_entry: scrub_token(ctx.pos_opening) || null,
 			company: ctx.company || doc.company,
 			user: frappe.session.user,
 			invoice_doctype: doc.doctype,
@@ -193,12 +216,15 @@ nozom_pos.offline.tx_queue = (() => {
 			nozom_order_number: doc.nozom_order_number || "",
 			additional_discount_percentage: flt(doc.additional_discount_percentage),
 			discount_amount: flt(doc.discount_amount),
+			apply_discount_on: cstr(doc.apply_discount_on || "").trim() || "Grand Total",
 			net_total: flt(doc.net_total),
 			grand_total: flt(doc.grand_total),
 			rounded_total: flt(doc.rounded_total),
+			total_taxes_and_charges: flt(doc.total_taxes_and_charges),
 			paid_amount: paid,
 			change_amount: flt(doc.change_amount),
 			outstanding_amount: outstanding,
+			nozom_idempotency_key: idempotency_key,
 			payment_status: payment_label({
 				rounded_total: total,
 				grand_total: total,
@@ -207,13 +233,29 @@ nozom_pos.offline.tx_queue = (() => {
 			}),
 			allow_partial_payment: cint(ctx.settings?.allow_partial_payment),
 			set_warehouse: doc.set_warehouse,
+			taxes_and_charges: doc.taxes_and_charges || "",
+			tax_category: doc.tax_category || "",
+			rounding_adjustment: flt(doc.rounding_adjustment),
+			disable_rounded_total: cint(doc.disable_rounded_total),
 			taxes: (doc.taxes || []).map((t) => ({
 				description: t.description,
 				charge_type: t.charge_type,
 				account_head: t.account_head,
 				rate: flt(t.rate),
+				tax_amount: flt(t.tax_amount),
 				tax_amount_after_discount_amount: flt(t.tax_amount_after_discount_amount),
+				included_in_print_rate: cint(t.included_in_print_rate),
+				row_id: t.row_id || "",
+				cost_center: t.cost_center || "",
 			})),
+			// Explicit empty address snapshot — do not attach defaults later.
+			address_explicitly_empty:
+				!cstr(doc.customer_address || "").trim() &&
+				!cstr(doc.shipping_address_name || "").trim()
+					? 1
+					: 0,
+			nozom_fulfillment_method: doc.nozom_fulfillment_method || "",
+			site: frappe.boot?.sitename || window.location?.hostname || "",
 			items,
 			payments,
 		};
@@ -238,6 +280,7 @@ nozom_pos.offline.tx_queue = (() => {
 		return {
 			doctype: tx.invoice_doctype || "POS Invoice",
 			name: tx.local_receipt_no,
+			nozom_pos_opening_entry: scrub_token(tx.nozom_pos_opening_entry || tx.pos_opening) || "",
 			customer: tx.customer,
 			customer_name: tx.customer_name || tx.customer,
 			owner: tx.user || frappe.session.user,
@@ -284,6 +327,11 @@ nozom_pos.offline.tx_queue = (() => {
 	}
 
 	async function enqueue(frm, ctx = {}) {
+		// A completed sale without an original opening cannot be assigned later
+		// using the date or whatever cashier opening happens to be active at sync.
+		if (!scrub_token(ctx.pos_opening)) {
+			throw new Error(__("POS Opening Entry is required before saving an offline sale."));
+		}
 		const check = can_queue_sale(frm.doc, ctx.settings || {});
 		if (!check.ok) {
 			const err = new Error(check.reason);
@@ -291,11 +339,46 @@ nozom_pos.offline.tx_queue = (() => {
 			throw err;
 		}
 
+		const identity = nozom_pos.offline?.checkout_identity;
+		const existing_uuid =
+			scrub_token(ctx.local_uuid) ||
+			scrub_token(frm.doc?._nozom_local_uuid) ||
+			scrub_token(frm.doc?.nozom_local_uuid);
+		if (existing_uuid && identity?.load) {
+			const attempt = await identity.load(existing_uuid);
+			if (attempt) {
+				identity.assert_may_commit?.(attempt);
+			}
+		}
+
 		const payload = build_payload(frm, ctx);
+		const id = payload.local_uuid;
+
+		// Idempotent / atomic enqueue — never overwrite SYNCED / SYNCING / CONFLICT.
+		const existing = await db().get("tx_queue", id);
+		if (existing) {
+			const st = scrub_token(existing.status).toUpperCase();
+			if (st === "SYNCED" || st === "SYNCING" || st === "CONFLICT") {
+				const err = new Error(
+					__("Offline sale {0} is already {1} and cannot be overwritten.", [
+						existing.local_receipt_no || id,
+						st,
+					])
+				);
+				err.nozom_application_error = true;
+				err.nozom_local_validation = true;
+				throw err;
+			}
+			if (st === "QUEUED" || st === "FAILED") {
+				// Same identity already queued — return existing record (idempotent).
+				return existing;
+			}
+		}
+
 		payload.local_receipt_no = await next_local_receipt_no();
 
 		const record = {
-			id: payload.local_uuid,
+			id,
 			...payload,
 			status: "QUEUED",
 			sync_status: "QUEUED",
@@ -308,80 +391,235 @@ nozom_pos.offline.tx_queue = (() => {
 			updated_at: new Date().toISOString(),
 		};
 
-		await db().put("tx_queue", record);
-		return record;
+		const outcome = await db().atomic_update("tx_queue", id, (current) => {
+			if (current) {
+				const st = scrub_token(current.status).toUpperCase();
+				if (st === "SYNCED" || st === "SYNCING" || st === "CONFLICT") {
+					return { __abort: true, reason: st, current };
+				}
+				if (st === "QUEUED" || st === "FAILED") {
+					return { __abort: true, reason: "already_queued", current };
+				}
+			}
+			return record;
+		});
+		if (outcome?.__abort) {
+			if (outcome.reason === "already_queued") return outcome.current;
+			const err = new Error(
+				__("Offline sale {0} is already {1} and cannot be overwritten.", [
+					outcome.current?.local_receipt_no || id,
+					outcome.reason,
+				])
+			);
+			err.nozom_application_error = true;
+			err.nozom_local_validation = true;
+			throw err;
+		}
+		return outcome?.record || record;
 	}
 
-	async function list_pending() {
+	function require_authorized_scope(scope = {}) {
+		const user = scrub_token(scope.user);
+		const company = scrub_token(scope.company);
+		const pos_profile = scrub_token(scope.pos_profile);
+		const site = scrub_token(
+			scope.site || frappe.boot?.sitename || window.location?.hostname || ""
+		);
+		if (!user || user === "Guest" || !company || !pos_profile || !site) {
+			return null;
+		}
+		return { user, company, pos_profile, site };
+	}
+
+	function scope_match(row, scope = {}) {
+		if (!row) return false;
+		const auth = require_authorized_scope(scope);
+		if (!auth) return false;
+
+		const row_user = scrub_token(row.user);
+		const row_company = scrub_token(row.company);
+		const row_profile = scrub_token(row.pos_profile);
+		const row_site = scrub_token(row.site);
+
+		// Fully resolved row identity — all present fields must match.
+		if (row_user || row_company || row_profile) {
+			if (row_user !== auth.user) return false;
+			if (row_company !== auth.company) return false;
+			if (row_profile !== auth.pos_profile) return false;
+			if (row_site && row_site !== auth.site) return false;
+			return true;
+		}
+
+		// Legacy incomplete rows: only when identity can be established safely
+		// from idempotency_key prefix AND company can still be inferred.
+		const key = scrub_token(row.idempotency_key);
+		const m = /^pos:([^:]+):/.exec(key);
+		if (m && m[1] === auth.pos_profile && scrub_token(row.company) === auth.company) {
+			return true;
+		}
+		// Fail closed — missing scope on either side is not authorized.
+		return false;
+	}
+
+	async function list_pending(scope = {}) {
+		const auth = require_authorized_scope(scope);
+		if (!auth) return [];
 		const all = await db().get_all("tx_queue");
 		return all
 			.filter((row) => ["QUEUED", "FAILED", "SYNCING"].includes(row.status))
+			.filter((row) => scope_match(row, auth))
 			.sort((a, b) => String(a.queued_at || "").localeCompare(String(b.queued_at || "")));
 	}
 
-	async function list_ready(limit = 10) {
+	async function list_ready(limit = 10, scope = {}) {
 		const now = Date.now();
-		const pending = await list_pending();
+		const pending = await list_pending(scope);
 		return pending.filter((tx) => tx.status !== "SYNCING" && is_ready_for_retry(tx, now)).slice(0, limit);
 	}
 
-	async function list_conflicts() {
+	async function recover_stale_syncing({ max_age_ms = 120000, scope = {} } = {}) {
+		const auth = require_authorized_scope(scope);
+		if (!auth) return 0;
+		const all = await db().get_all("tx_queue");
+		const now = Date.now();
+		let recovered = 0;
+		for (const row of all || []) {
+			if (row.status !== "SYNCING") continue;
+			if (!scope_match(row, auth)) continue;
+			const updated = Date.parse(row.updated_at || row.queued_at || "") || 0;
+			if (updated && now - updated < max_age_ms) continue;
+			// Do not blindly resend — mark FAILED for reconcile-first retry.
+			await update(
+				row.id,
+				{
+					status: "FAILED",
+					sync_status: "FAILED",
+					last_error:
+						row.last_error ||
+						__("Recovered abandoned sync; will reconcile before retry."),
+					error_code: row.error_code || "STALE_SYNCING",
+					next_retry_at: new Date().toISOString(),
+				},
+				auth
+			);
+			recovered += 1;
+		}
+		return recovered;
+	}
+
+	async function list_conflicts(scope = {}) {
+		const auth = require_authorized_scope(scope);
+		if (!auth) return [];
 		const all = await db().get_all("tx_queue");
 		return all
 			.filter((row) => row.status === "CONFLICT")
+			.filter((row) => scope_match(row, auth))
 			.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
 	}
 
-	async function list_actionable() {
+	async function list_actionable(scope = {}) {
+		const auth = require_authorized_scope(scope);
+		if (!auth) return [];
 		const all = await db().get_all("tx_queue");
 		return all
 			.filter((row) => ["QUEUED", "FAILED", "CONFLICT", "SYNCING"].includes(row.status))
-			.sort((a, b) => String(b.updated_at || a.queued_at || "").localeCompare(String(a.updated_at || a.queued_at || "")));
+			.filter((row) => scope_match(row, auth))
+			.sort((a, b) =>
+				String(b.updated_at || a.queued_at || "").localeCompare(
+					String(a.updated_at || a.queued_at || "")
+				)
+			);
 	}
 
-	async function get(id) {
+	async function get(id, scope = null) {
 		if (!id) return null;
-		return db().get("tx_queue", id);
+		const row = await db().get("tx_queue", id);
+		if (!row) return null;
+		if (scope) {
+			const auth = require_authorized_scope(scope);
+			if (!auth || !scope_match(row, auth)) return null;
+		}
+		return row;
 	}
 
-	async function update(id, patch) {
+	async function update(id, patch, scope = null) {
 		const current = await db().get("tx_queue", id);
 		if (!current) return null;
+		if (scope) {
+			const auth = require_authorized_scope(scope);
+			if (!auth || !scope_match(current, auth)) {
+				throw new Error(__("Queue record is outside the authorized scope."));
+			}
+		}
 		const next = {
 			...current,
 			...patch,
 			updated_at: new Date().toISOString(),
 		};
+		// Immutable identity: never rewrite a queued sale's original opening.
+		next.pos_opening = current.pos_opening || null;
+		next.nozom_pos_opening_entry =
+			current.nozom_pos_opening_entry || current.pos_opening || null;
+		// Preserve financial mismatch evidence across retry/discard attempts.
+		if (
+			current.financial_differences &&
+			patch.financial_differences === undefined &&
+			patch.status !== "SYNCED"
+		) {
+			next.financial_differences = current.financial_differences;
+			next.financial_expected = current.financial_expected;
+			next.financial_actual = current.financial_actual;
+		}
 		await db().put("tx_queue", next);
 		return next;
 	}
 
-	async function mark_failed(id, message, retry_count) {
-		const next_retry = cint(retry_count) >= MAX_RETRIES ? null : new Date(Date.now() + backoff_ms(retry_count)).toISOString();
-		return update(id, {
-			status: cint(retry_count) >= MAX_RETRIES ? "CONFLICT" : "FAILED",
-			sync_status: cint(retry_count) >= MAX_RETRIES ? "CONFLICT" : "FAILED",
-			last_error: message,
-			retry_count,
-			next_retry_at: next_retry,
-		});
+	async function mark_failed(id, message, retry_count, scope = null) {
+		const next_retry =
+			cint(retry_count) >= MAX_RETRIES
+				? null
+				: new Date(Date.now() + backoff_ms(retry_count)).toISOString();
+		return update(
+			id,
+			{
+				status: cint(retry_count) >= MAX_RETRIES ? "CONFLICT" : "FAILED",
+				sync_status: cint(retry_count) >= MAX_RETRIES ? "CONFLICT" : "FAILED",
+				last_error: message,
+				retry_count,
+				next_retry_at: next_retry,
+			},
+			scope
+		);
 	}
 
-	async function requeue(id) {
-		return update(id, {
-			status: "QUEUED",
-			sync_status: "QUEUED",
-			next_retry_at: null,
-			last_error: null,
-		});
+	async function requeue(id, scope = null) {
+		const current = await get(id, scope);
+		if (!current) return null;
+		// Do not conceal an existing incorrect submitted server invoice on retry.
+		return update(
+			id,
+			{
+				status: "QUEUED",
+				sync_status: "QUEUED",
+				next_retry_at: null,
+				last_error: current.financial_differences
+					? current.last_error
+					: null,
+			},
+			scope
+		);
 	}
 
-	async function discard(id) {
-		return update(id, {
-			status: "DISCARDED",
-			sync_status: "DISCARDED",
-			discarded_at: new Date().toISOString(),
-		});
+	async function discard(id, scope = null) {
+		return update(
+			id,
+			{
+				status: "DISCARDED",
+				sync_status: "DISCARDED",
+				discarded_at: new Date().toISOString(),
+			},
+			scope
+		);
 	}
 
 	function can_admin_discard(tx) {
@@ -393,8 +631,8 @@ nozom_pos.offline.tx_queue = (() => {
 		);
 	}
 
-	async function admin_discard(id, metadata = {}) {
-		const current = await get(id);
+	async function admin_discard(id, metadata = {}, scope = null) {
+		const current = await get(id, scope);
 
 		if (!current) return null;
 
@@ -404,21 +642,38 @@ nozom_pos.offline.tx_queue = (() => {
 			);
 		}
 
-		return update(id, {
-			status: "DISCARDED",
-			sync_status: "DISCARDED",
-			discarded_at: new Date().toISOString(),
-			discarded_by: frappe.session?.user || "",
-			discard_reason: cstr(metadata.reason || "").trim(),
-			discarded_display_name: cstr(
-				metadata.display_name || current.local_receipt_no || ""
-			).trim(),
-			next_retry_at: null,
-		});
+		return update(
+			id,
+			{
+				status: "DISCARDED",
+				sync_status: "DISCARDED",
+				discarded_at: new Date().toISOString(),
+				discarded_by: frappe.session?.user || "",
+				discard_reason: cstr(metadata.reason || "").trim(),
+				discarded_display_name: cstr(
+					metadata.display_name || current.local_receipt_no || ""
+				).trim(),
+				next_retry_at: null,
+				// Preserve financial mismatch evidence even after discard.
+			},
+			scope
+		);
 	}
 
-	async function counts() {
-		const all = await db().get_all("tx_queue");
+	async function counts(scope = {}) {
+		const auth = require_authorized_scope(scope);
+		if (!auth) {
+			return {
+				queued: 0,
+				failed: 0,
+				syncing: 0,
+				conflicts: 0,
+				synced: 0,
+				discarded: 0,
+				scope_rejected: true,
+			};
+		}
+		const all = (await db().get_all("tx_queue")).filter((r) => scope_match(r, auth));
 		return {
 			queued: all.filter((r) => r.status === "QUEUED").length,
 			failed: all.filter((r) => r.status === "FAILED").length,
@@ -442,6 +697,9 @@ nozom_pos.offline.tx_queue = (() => {
 		list_ready,
 		list_conflicts,
 		list_actionable,
+		recover_stale_syncing,
+		scope_match,
+		require_authorized_scope,
 		update,
 		mark_failed,
 		requeue,

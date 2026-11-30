@@ -350,8 +350,10 @@ nozom_pos.i18n = (() => {
 		try {
 			ctrl?.prepare_btns?.();
 			ctrl?.cart?.refresh_i18n_labels?.();
-			ctrl?.cart?.update_customer_section?.();
-			ctrl?.cart?.update_totals_section?.(ctrl.frm);
+			if (ctrl?.frm?.doc) {
+				ctrl?.cart?.update_customer_section?.();
+				ctrl?.cart?.update_totals_section?.(ctrl.frm);
+			}
 			ctrl?.item_selector?.refresh_i18n_labels?.();
 			ctrl?.past_order_list?.refresh_i18n_labels?.();
 			ctrl?.order_summary?.refresh_i18n_labels?.();

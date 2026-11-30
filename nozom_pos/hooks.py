@@ -10,6 +10,7 @@ app_logo_url = "/assets/nozom_pos/images/nozom-pos.svg"
 # POS Assets — brand lock must load on Desk (Desktop Icon) and POS
 app_include_js = [
     "/assets/nozom_pos/js/brand.js",
+    "/assets/nozom_pos/js/app_information.js?v=stage87",
 ]
 
 app_include_css = [
@@ -326,6 +327,7 @@ fixtures = [
                     "POS Invoice Item-notes",
                     "Sales Invoice-order_notes",
                     "POS Invoice-order_notes",
+                    "POS Invoice-nozom_pos_opening_entry",
                     "POS Invoice-nozom_idempotency_key",
                     "Sales Invoice-nozom_idempotency_key",
                     "POS Invoice-nozom_order_number",
@@ -376,6 +378,12 @@ fixtures = [
 
 
 doc_events = {
+    "POS Invoice": {
+        "before_insert": "nozom_pos.api.period_opening_link.bind_new_pos_invoice",
+    },
+    "POS Closing Entry": {
+        "before_submit": "nozom_pos.api.period_native_closing_guard.before_submit_pos_closing",
+    },
     "POS Profile": {
         "before_insert": "nozom_pos.printing_setup.set_pos_profile_print_defaults",
         "validate": "nozom_pos.printing_setup.validate_pos_profile_nozom_settings",

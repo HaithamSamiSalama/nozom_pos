@@ -91,7 +91,7 @@ erpnext.PointOfSale.ItemDetails = class {
 
 			this.render_dom(item);
 			this.render_discount_dom(item);
-			this.render_form(item);
+			await this.render_form(item);
 			this.events.highlight_cart_item(item);
 		} else {
 			this.current_item = {};
@@ -169,7 +169,10 @@ erpnext.PointOfSale.ItemDetails = class {
 		}
 	}
 
-	render_form(item) {
+	async render_form(item) {
+		this._nozom_rendering_form = true;
+		const pending_controls = [];
+		try {
 		const fields_to_display = this.get_form_fields(item);
 		this.$form_container.html("");
 
@@ -185,14 +188,21 @@ erpnext.PointOfSale.ItemDetails = class {
 				df: {
 					...field_meta,
 					onchange: function () {
-						me.events.form_updated(me.current_item, fieldname, this.value);
+						if (me._nozom_rendering_form) return;
+					me.events.form_updated(me.current_item, fieldname, this.value);
 					},
 				},
 				parent: this.$form_container.find(`.${fieldname}-control`),
 				render_input: true,
 			});
-			this[`${fieldname}_control`].set_value(item[fieldname]);
+			pending_controls.push(
+				Promise.resolve(
+					this[`${fieldname}_control`].set_value(item[fieldname])
+				)
+			);
 		});
+
+		await Promise.all(pending_controls);
 
 		this.render_item_discount_control(item);
 		this.$form_container
@@ -205,6 +215,9 @@ erpnext.PointOfSale.ItemDetails = class {
 		this.make_auto_serial_selection_btn(item);
 
 		this.bind_custom_control_change_event();
+		} finally {
+			this._nozom_rendering_form = false;
+		}
 	}
 
 	render_item_notes_control(item) {
@@ -218,7 +231,8 @@ erpnext.PointOfSale.ItemDetails = class {
 				label: __("Item Notes"),
 				placeholder: __("Item Notes"),
 				onchange: function () {
-					me.events.form_updated(me.current_item, "notes", this.value);
+					if (me._nozom_rendering_form) return;
+				me.events.form_updated(me.current_item, "notes", this.value);
 				},
 			},
 			parent: this.$item_note_wrapper.find(".item-note-field"),
@@ -278,7 +292,8 @@ erpnext.PointOfSale.ItemDetails = class {
 				fieldname: is_amount ? "discount_amount" : "discount_percentage",
 				options: is_amount ? this.currency : "",
 				onchange: function () {
-					me.apply_item_discount(flt(this.value));
+					if (me._nozom_rendering_form) return;
+				me.apply_item_discount(flt(this.value));
 				},
 			},
 			parent: this.$form_container.find(".item-discount-value-field"),
@@ -399,7 +414,9 @@ erpnext.PointOfSale.ItemDetails = class {
 		const me = this;
 		if (this.rate_control) {
 			this.rate_control.df.onchange = function () {
-				if (this.value || flt(this.value) === 0) {
+				if (me._nozom_rendering_form) return;
+			if (this.value !== "" && this.value != null &&
+				Number.isFinite(Number(this.value))) {
 					me.events.form_updated(me.current_item, "rate", this.value).then(() => {
 						const item_row = frappe.get_doc(me.doctype, me.name);
 						const doc = me.events.get_frm().doc;
@@ -424,32 +441,75 @@ erpnext.PointOfSale.ItemDetails = class {
 
 		if (this.warehouse_control) {
 			this.warehouse_control.df.reqd = 1;
-			this.warehouse_control.df.onchange = function () {
-				if (this.value) {
-					me.events.form_updated(me.current_item, "warehouse", this.value).then(() => {
-						me.item_stock_map = me.events.get_item_stock_map();
-						const available_qty = me.item_stock_map[me.item_row.item_code][this.value][0];
-						const is_stock_item = Boolean(
-							me.item_stock_map[me.item_row.item_code][this.value][1]
-						);
-						if (available_qty === undefined) {
-							me.events.get_available_stock(me.item_row.item_code, this.value).then(() => {
-								// item stock map is updated now reset warehouse
-								me.warehouse_control.set_value(this.value);
-							});
-						} else if (available_qty === 0 && is_stock_item) {
-							me.warehouse_control.set_value("");
-							const bold_item_code = me.item_row.item_code.bold();
-							const bold_warehouse = this.value.bold();
-							frappe.throw(
-								__("Item Code: {0} is not available under warehouse {1}.", [
-									bold_item_code,
-									bold_warehouse,
-								])
-							);
-						}
-						me.actual_qty_control.set_value(available_qty);
+			this.warehouse_control.df.onchange = async function () {
+				if (me._nozom_rendering_form || !this.value) return;
+
+				const item = me.current_item;
+				const warehouse = this.value;
+				const online =
+					window.nozom_pos?.offline?.network?.is_online?.()
+					?? navigator.onLine;
+
+				if (!online) {
+					// Offline warehouse changes are not verified.
+					// Preserve the current invoice warehouse.
+					const previous = item.warehouse;
+
+					me._nozom_rendering_form = true;
+					try {
+						await me.warehouse_control.set_value(previous);
+					} finally {
+						me._nozom_rendering_form = false;
+					}
+					return;
+				}
+
+				let stock =
+					me.events.get_item_stock_map?.()
+					?.[item.item_code]?.[warehouse];
+
+				if (!stock) {
+					await me.events.get_available_stock(
+						item.item_code,
+						warehouse
+					);
+
+					stock = me.events.get_item_stock_map?.()
+						?.[item.item_code]?.[warehouse];
+				}
+
+				if (me.current_item !== item) return;
+
+				if (!stock || stock[0] == null) {
+					frappe.show_alert({
+						message: __("Stock availability could not be verified."),
+						indicator: "orange",
 					});
+					return;
+				}
+
+				const available_qty = Number(stock[0]);
+				const is_stock_item = Boolean(cint(stock[1]));
+
+				if (!Number.isFinite(available_qty)) return;
+
+				if (available_qty <= 0 && is_stock_item) {
+					frappe.show_alert({
+						message: __("Item is not available under this warehouse."),
+						indicator: "orange",
+					});
+					return;
+				}
+
+				await me.events.form_updated(item, "warehouse", warehouse);
+
+				if (me.current_item !== item) return;
+
+				me._nozom_rendering_form = true;
+				try {
+					await me.actual_qty_control?.set_value(available_qty);
+				} finally {
+					me._nozom_rendering_form = false;
 				}
 			};
 			this.warehouse_control.df.get_query = () => {
@@ -505,7 +565,13 @@ erpnext.PointOfSale.ItemDetails = class {
 
 		const frm_doctype = this.events.get_frm().doc.doctype;
 
+		if (this._nozom_model_event_bound) return;
+		this._nozom_model_event_bound = true;
+
 		frappe.model.on(`${frm_doctype} Item`, "*", (fieldname, value, item_row) => {
+			if (this._nozom_rendering_form) return;
+			if (!this.$component?.[0]?.isConnected) return;
+
 			const field_control = this[`${fieldname}_control`];
 			const item_row_is_being_edited = this.compare_with_current_item(item_row);
 			if (

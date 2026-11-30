@@ -34,6 +34,49 @@ nozom_pos.offline.address_store = (() => {
 		return parts.join(", ");
 	}
 
+	function encode_part(value) {
+		return encodeURIComponent(String(value ?? "")).replace(/[!'()*]/g, (c) =>
+			`%${c.charCodeAt(0).toString(16).toUpperCase()}`
+		);
+	}
+
+	function resolve_overlay_scope(pos_profile, extra = {}) {
+		const settings = window.cur_pos?.settings || {};
+		return {
+			site: extra.site || frappe.boot?.sitename || window.location?.hostname || "",
+			user: extra.user || frappe.session?.user || "",
+			company: extra.company || window.cur_pos?.company || settings.company || "",
+			pos_profile: pos_profile || extra.pos_profile || "",
+		};
+	}
+
+	function scoped_overlay_id(parts, name) {
+		return [
+			"v1o",
+			encode_part(parts.site),
+			encode_part(parts.user),
+			encode_part(parts.company),
+			encode_part(parts.pos_profile),
+			encode_part(name),
+		].join("!");
+	}
+
+	function legacy_overlay_id(pos_profile, name) {
+		return `${pos_profile}::${name}`;
+	}
+
+	function row_visible_to_session(row) {
+		if (!row) return false;
+		const session_user = frappe.session?.user || "";
+		if (row.user && session_user && row.user !== session_user) return false;
+		if (row.created_by && session_user && row.created_by !== session_user) {
+			const pending =
+				cint(row.is_local) || ["QUEUED", "FAILED", "CONFLICT"].includes(row.sync_status);
+			if (pending) return false;
+		}
+		return true;
+	}
+
 	function normalize(addr, pos_profile) {
 		const name = addr.name || addr.server_address_name || addr.local_address_id;
 		const customer = addr.customer || addr.link_name || addr.local_customer_id || "";
@@ -41,9 +84,14 @@ nozom_pos.offline.address_store = (() => {
 			addr[FIELD] || addr.nozom_delivery_location_link || addr.delivery_location_link || ""
 		);
 		const display = cstr(addr.display || addr.address_display || "").trim() || format_display(addr);
+		const scope = resolve_overlay_scope(pos_profile, addr);
 
 		return {
-			id: `${pos_profile}::${name}`,
+			id: scoped_overlay_id(scope, name),
+			legacy_id: legacy_overlay_id(pos_profile, name),
+			site: scope.site,
+			user: scope.user,
+			company: scope.company,
 			pos_profile,
 			name,
 			customer,
@@ -110,23 +158,100 @@ nozom_pos.offline.address_store = (() => {
 	async function upsert(pos_profile, addr) {
 		const record = normalize(addr, pos_profile);
 		await db().put("addresses", record);
+		try {
+			nozom_pos.offline.memory_customers?.upsert_address?.(record);
+		} catch (e) {
+			/* memory overlay is best-effort */
+		}
 		return record;
 	}
 
 	async function get(pos_profile, name) {
 		if (!name) return null;
-		return (
-			(await db().get("addresses", `${pos_profile}::${name}`)) ||
-			(await db().get_all("addresses")).find((r) => r.name === name) ||
-			null
-		);
+		const scope = resolve_overlay_scope(pos_profile);
+		const scoped = await db().get("addresses", scoped_overlay_id(scope, name));
+		if (scoped && row_visible_to_session(scoped)) {
+			const pending =
+				cint(scoped.is_local) ||
+				["QUEUED", "FAILED", "CONFLICT"].includes(scoped.sync_status);
+			if (pending || !cint(scoped.disabled)) {
+				return scoped;
+			}
+		}
+		const legacy = await db().get("addresses", legacy_overlay_id(pos_profile, name));
+		if (legacy && row_visible_to_session(legacy)) {
+			const pending =
+				cint(legacy.is_local) ||
+				["QUEUED", "FAILED", "CONFLICT"].includes(legacy.sync_status);
+			if (pending) return legacy;
+		}
+		const mem = nozom_pos.offline.memory_customers;
+		const snap = nozom_pos.offline.customer_snapshot;
+		if (mem?.list_addresses && snap?.resolve_scope_parts) {
+			const settings = window.cur_pos?.settings || {};
+			const parts = snap.resolve_scope_parts({
+				pos_profile,
+				company: window.cur_pos?.company || settings.company || "",
+				settings,
+			});
+			const mem_scope = snap.scope_key(parts);
+			if (mem.is_ready_for_scope?.(mem_scope)) {
+				const active = mem.get_active?.();
+				const map = active?.addresses_by_customer;
+				if (map) {
+					for (const rows of map.values()) {
+						const hit = (rows || []).find((r) => r.name === name && !cint(r.disabled));
+						if (hit) {
+							return {
+								...hit,
+								pos_profile,
+								site: scope.site,
+								user: scope.user,
+								company: scope.company,
+								id: scoped_overlay_id(scope, name),
+								_from_snapshot: true,
+							};
+						}
+					}
+				}
+			}
+		}
+		return null;
 	}
 
 	async function list_for_customer(pos_profile, customer, { search = "" } = {}) {
 		if (!customer) return [];
+		const mem = nozom_pos.offline.memory_customers;
+		const snap = nozom_pos.offline.customer_snapshot;
+		if (mem?.list_addresses && snap?.resolve_scope_parts) {
+			const settings = window.cur_pos?.settings || {};
+			const parts = snap.resolve_scope_parts({
+				pos_profile,
+				company: window.cur_pos?.company || settings.company || "",
+				settings,
+			});
+			const scope = snap.scope_key(parts);
+			if (mem.is_ready_for_scope?.(scope)) {
+				const result = mem.list_addresses(customer, { search });
+				return result.addresses || [];
+			}
+		}
+		// Memory not ready: only pending local addresses for this full overlay scope.
 		const all = await db().get_all("addresses");
 		const term = (search || "").toLowerCase().trim();
-		let rows = all.filter((r) => r.pos_profile === pos_profile && r.customer === customer);
+		const scope = resolve_overlay_scope(pos_profile);
+		let rows = all.filter((r) => {
+			if (r.pos_profile !== pos_profile || r.customer !== customer || cint(r.disabled)) {
+				return false;
+			}
+			if (r.site && r.site !== scope.site) return false;
+			if (r.company && r.company !== scope.company) return false;
+			if (r.user && r.user !== scope.user) return false;
+			if (!(cint(r.is_local) || ["QUEUED", "FAILED", "CONFLICT"].includes(r.sync_status))) {
+				return false;
+			}
+			return row_visible_to_session(r);
+		});
 		if (term) {
 			rows = rows.filter((r) => {
 				const hay =
@@ -218,8 +343,14 @@ nozom_pos.offline.address_store = (() => {
 			state: cstr(data.state || "").trim(),
 			pincode: cstr(data.pincode || "").trim(),
 			country: cstr(data.country || "").trim(),
-			phone: cstr(data.phone || "").trim(),
-			mobile_no: cstr(data.mobile_no || "").trim(),
+			phone: (() => {
+				const assert = nozom_pos.offline.customer_store?.assert_valid_optional_phone;
+				return assert ? assert(data.phone) : cstr(data.phone || "").trim();
+			})(),
+			mobile_no: (() => {
+				const assert = nozom_pos.offline.customer_store?.assert_valid_optional_phone;
+				return assert ? assert(data.mobile_no) : cstr(data.mobile_no || "").trim();
+			})(),
 			recipient_name: cstr(data.recipient_name || "").trim(),
 			nozom_delivery_location_link: location,
 			is_primary_address: cint(data.is_primary_address),
@@ -240,6 +371,7 @@ nozom_pos.offline.address_store = (() => {
 			status: "QUEUED",
 			retry_count: 0,
 			last_error: null,
+			error_code: null,
 			server_address_name: null,
 			created_at: now,
 			updated_at: now,
@@ -260,6 +392,16 @@ nozom_pos.offline.address_store = (() => {
 				throw new Error(__("Delivery Location Link must be an http:// or https:// URL."));
 			}
 			patch.nozom_delivery_location_link = sanitized;
+		}
+
+		const assert_phone = nozom_pos.offline.customer_store?.assert_valid_optional_phone;
+		if (assert_phone) {
+			if (Object.prototype.hasOwnProperty.call(patch, "phone")) {
+				patch.phone = assert_phone(patch.phone);
+			}
+			if (Object.prototype.hasOwnProperty.call(patch, "mobile_no")) {
+				patch.mobile_no = assert_phone(patch.mobile_no);
+			}
 		}
 
 		const next = {
@@ -297,12 +439,33 @@ nozom_pos.offline.address_store = (() => {
 		return saved;
 	}
 
+	function is_permanent_failure(row) {
+		if (!row) return false;
+		if (row.status === "CONFLICT") return true;
+		if (row.permanent) return true;
+		if (row.error_code === "VALIDATION_FAILED") return true;
+		return false;
+	}
+
 	async function list_ready(limit = 20) {
 		const all = await db().get_all("address_queue");
 		return all
-			.filter((r) => ["QUEUED", "FAILED"].includes(r.status))
+			.filter((r) => ["QUEUED", "FAILED"].includes(r.status) && !is_permanent_failure(r))
 			.sort((a, b) => String(a.created_at || "").localeCompare(String(b.created_at || "")))
 			.slice(0, limit);
+	}
+
+	async function counts() {
+		const all = await db().get_all("address_queue");
+		const out = { queued: 0, failed: 0, conflicts: 0, syncing: 0, synced: 0 };
+		for (const r of all || []) {
+			if (r.status === "QUEUED") out.queued += 1;
+			else if (r.status === "FAILED" && !is_permanent_failure(r)) out.failed += 1;
+			else if (r.status === "CONFLICT" || is_permanent_failure(r)) out.conflicts += 1;
+			else if (r.status === "SYNCING") out.syncing += 1;
+			else if (r.status === "SYNCED") out.synced += 1;
+		}
+		return out;
 	}
 
 	async function mark_synced(queue_row, server_address_name, extra = {}) {
@@ -341,11 +504,23 @@ nozom_pos.offline.address_store = (() => {
 		}
 	}
 
-	async function mark_failed(queue_row, message, conflict = false) {
+	async function mark_failed(queue_row, message, conflict = false, extra = {}) {
+		const permanent =
+			Boolean(conflict) ||
+			extra.permanent ||
+			extra.error_code === "VALIDATION_FAILED" ||
+			queue_row?.error_code === "VALIDATION_FAILED";
+		const error_code =
+			extra.error_code ||
+			(permanent ? "VALIDATION_FAILED" : null) ||
+			queue_row?.error_code ||
+			null;
 		await db().put("address_queue", {
 			...queue_row,
-			status: conflict ? "CONFLICT" : "FAILED",
+			status: permanent ? "CONFLICT" : "FAILED",
 			last_error: message,
+			error_code,
+			permanent: permanent || Boolean(queue_row?.permanent),
 			retry_count: cint(queue_row.retry_count) + 1,
 			updated_at: new Date().toISOString(),
 		});
@@ -353,7 +528,7 @@ nozom_pos.offline.address_store = (() => {
 		if (cached) {
 			await upsert(queue_row.pos_profile, {
 				...cached,
-				sync_status: conflict ? "CONFLICT" : "FAILED",
+				sync_status: permanent ? "CONFLICT" : "FAILED",
 				last_error: message,
 			});
 		}
@@ -435,6 +610,8 @@ nozom_pos.offline.address_store = (() => {
 		create_local,
 		update_local,
 		list_ready,
+		counts,
+		is_permanent_failure,
 		mark_synced,
 		mark_failed,
 		resolve_server_name,

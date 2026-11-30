@@ -122,7 +122,9 @@ frappe.pages["point-of-sale"].on_page_load = function (wrapper) {
 
 	frappe.require("point-of-sale.bundle.js", function () {
 		frappe.require("nozom_pos.bundle.js", function () {
-			wrapper.pos = new erpnext.PointOfSale.Controller(wrapper);
+			if (!wrapper.pos) {
+				wrapper.pos = new erpnext.PointOfSale.Controller(wrapper);
+			}
 			window.cur_pos = wrapper.pos;
 			set_nozom_pos_page_chrome(true);
 			nozom_pos.set_brand_page_title?.(wrapper.pos?.page || wrapper.page);
@@ -137,7 +139,8 @@ frappe.pages["point-of-sale"].on_page_show = function (wrapper) {
 		nozom_pos.i18n?.refresh_pos_ui?.();
 	});
 	if (wrapper.pos) {
-		wrapper.pos.$components_wrapper.show();
+		window.cur_pos = wrapper.pos;
+		wrapper.pos.$components_wrapper?.show();
 	}
 };
 

@@ -1,4 +1,4 @@
-"""Whitelisted API for NOZOM Print jobs and permits."""
+"""Whitelisted API for NOZOM Print jobs, tickets, and pairing helpers."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from nozom_pos.printing.contract import (
 	JOB_TYPE_KITCHEN,
 	assert_document_printable,
 	build_print_job,
+	job_for_agent,
 	load_job,
 	resolve_job_type,
 	store_job,
@@ -24,7 +25,11 @@ from nozom_pos.printing.methods import (
 	METHOD_NOZOM_PRINT,
 	resolve_printing_method,
 )
-from nozom_pos.printing.permit import issue_print_permit
+from nozom_pos.printing.ticket import (
+	ensure_signing_keypair_configured,
+	get_ticket_public_key_hex,
+	issue_print_ticket,
+)
 
 
 def _pos_profile_method(pos_profile: str) -> str:
@@ -47,6 +52,43 @@ def get_printing_method(pos_profile: str | None = None):
 
 
 @frappe.whitelist()
+def get_print_connection_bootstrap(pos_profile: str | None = None):
+	"""Data needed for the customer-facing Connect Device flow (no secrets)."""
+	method = _pos_profile_method(cstr(pos_profile or ""))
+	entitlement = check_nozom_print_entitlement(
+		site_id=frappe.local.site,
+		pos_profile=cstr(pos_profile or ""),
+	)
+	public_key = None
+	signing_ready = False
+	signing_error = None
+	try:
+		public_key = get_ticket_public_key_hex()
+		signing_ready = True
+	except Exception as exc:
+		signing_error = cstr(exc)
+
+	return {
+		"ok": True,
+		"printing_method": method,
+		"site_id": cstr(frappe.local.site),
+		"origin": cstr(frappe.utils.get_url()).rstrip("/"),
+		"agent_base": cstr(
+			frappe.conf.get("nozom_print_agent_base") or "http://127.0.0.1:17355"
+		),
+		"ticket_public_key_hex": public_key,
+		"signing_ready": signing_ready,
+		"signing_error": signing_error,
+		"entitlement": entitlement,
+		"billing_url": entitlement.get("billing_url") or customer_dashboard_billing_url(),
+		# Pairing remains unavailable when signing keys or entitlements fail closed.
+		"pairing_available": bool(
+			method == METHOD_NOZOM_PRINT and entitlement.ok and signing_ready
+		),
+	}
+
+
+@frappe.whitelist()
 def request_print_job(
 	doctype: str,
 	name: str,
@@ -60,10 +102,10 @@ def request_print_job(
 	language: str | None = None,
 	kitchen: int | None = None,
 ):
-	"""Create a NOZOM Print job with a short-lived signed permit.
+	"""Create a NOZOM Print job with a short-lived Ed25519 ticket.
 
-	Fails closed when entitlements are missing or the Cloud entitlement
-	service is not configured. Does not submit or alter the invoice.
+	Fails closed when Core entitlements or signing keys are missing.
+	Does not submit or alter the invoice.
 	"""
 	doctype = cstr(doctype)
 	name = cstr(name)
@@ -82,15 +124,12 @@ def request_print_job(
 
 	doc = assert_document_printable(doctype, name)
 
-	# Prefer explicit job_type; otherwise derive from document / kitchen flag.
 	resolved_type = cstr(job_type or "").upper()
 	if not resolved_type:
 		resolved_type = resolve_job_type(
 			is_return=bool(cint(doc.get("is_return"))),
 			kitchen=bool(cint(kitchen)),
 		)
-	if resolved_type == JOB_TYPE_KITCHEN and kitchen is None:
-		kitchen = 1
 
 	entitlement = check_nozom_print_entitlement(
 		site_id=frappe.local.site,
@@ -102,9 +141,65 @@ def request_print_job(
 			"ok": False,
 			"code": entitlement.get("code"),
 			"message": entitlement.get("message"),
+			"message_en": entitlement.get("message_en"),
+			"message_ar": entitlement.get("message_ar"),
 			"billing_url": entitlement.get("billing_url") or customer_dashboard_billing_url(),
 			"renew_required": True,
 			"job": None,
+		}
+
+	try:
+		ensure_signing_keypair_configured()
+	except Exception as exc:
+		return {
+			"ok": False,
+			"code": "SIGNING_KEY_MISSING",
+			"message": cstr(exc),
+			"billing_url": customer_dashboard_billing_url(),
+			"renew_required": False,
+			"job": None,
+		}
+
+	# Optional PDF mode for normal document printers.
+	# Kitchen jobs and sites without this setting retain ESC/POS.
+	payload = None
+	payload_mode = cstr(
+		frappe.conf.get("nozom_print_receipt_payload_format") or "ESC_POS"
+	).strip().upper()
+
+	if payload_mode not in ("ESC_POS", "PDF"):
+		frappe.throw(
+			_("Invalid NOZOM Print receipt payload format: {0}").format(payload_mode),
+			frappe.ValidationError,
+		)
+
+	if payload_mode == "PDF" and resolved_type != JOB_TYPE_KITCHEN:
+		import base64
+		import hashlib
+
+		try:
+			pdf_bytes = frappe.get_print(
+				doctype,
+				name,
+				print_format=print_format or None,
+				as_pdf=True,
+				pdf_generator="chrome",
+				letterhead=letter_head or None,
+			)
+		except Exception:
+			frappe.log_error(
+				title="NOZOM Print PDF generation failed",
+				message=frappe.get_traceback(),
+			)
+			raise
+
+		if not isinstance(pdf_bytes, bytes) or not pdf_bytes.startswith(b"%PDF-"):
+			frappe.throw(_("NOZOM Print did not generate a valid PDF."))
+
+		payload = {
+			"format": "PDF",
+			"content_b64": base64.b64encode(pdf_bytes).decode("ascii"),
+			"sha256": hashlib.sha256(pdf_bytes).hexdigest(),
 		}
 
 	job = build_print_job(
@@ -115,40 +210,40 @@ def request_print_job(
 		pos_profile=pos_profile or cstr(doc.get("pos_profile") or ""),
 		station=station,
 		printer=printer,
+		payload=payload,
 		print_format=print_format or None,
 		letter_head=letter_head or None,
 		language=language or None,
-		payload={
-			"grand_total": doc.get("grand_total"),
-			"rounded_total": doc.get("rounded_total"),
-			"currency": doc.get("currency"),
-			"customer": doc.get("customer"),
-			"customer_name": doc.get("customer_name"),
-			"is_return": cint(doc.get("is_return")),
-			"nozom_order_number": doc.get("nozom_order_number"),
-		},
+		doc=doc,
 	)
-	permit = issue_print_permit(
+	ticket = issue_print_ticket(
 		site_id=job["site_id"],
 		device_id=job["device_id"],
 		job_id=job["job_id"],
 		job_type=job["job_type"],
-		doctype=job["doctype"],
-		docname=job["docname"],
+		document_type=job["document_type"],
+		document_name=job["document_name"],
+		station_id=job["station_id"],
+		printer_id=job["printer_id"],
+		payload_sha256=job["payload"]["sha256"],
 	)
-	job["permit"] = permit
+	job["print_ticket"] = ticket
 	store_job(job)
 
 	return {
 		"ok": True,
 		"code": "OK",
-		"message": _("Print job queued."),
+		"message": _("Print job ready."),
 		"billing_url": customer_dashboard_billing_url(),
 		"renew_required": False,
 		"job": job,
-		# Local bridge URL convention for NOZOM Print Windows agent.
+		"agent_job": job_for_agent(job),
+		"ticket_public_key_hex": get_ticket_public_key_hex(),
 		"agent_endpoint": cstr(
 			frappe.conf.get("nozom_print_agent_endpoint") or "http://127.0.0.1:17355/print"
+		),
+		"agent_base": cstr(
+			frappe.conf.get("nozom_print_agent_base") or "http://127.0.0.1:17355"
 		),
 	}
 

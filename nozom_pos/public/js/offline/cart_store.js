@@ -75,9 +75,31 @@ nozom_pos.offline.cart = (() => {
 			nozom_order_number: doc.nozom_order_number || "",
 			additional_discount_percentage: flt(doc.additional_discount_percentage),
 			discount_amount: flt(doc.discount_amount),
+			apply_discount_on: cstr(doc.apply_discount_on || "").trim() || "",
+			conversion_rate: flt(doc.conversion_rate) || 1,
+			net_total: flt(doc.net_total),
+			grand_total: flt(doc.grand_total),
+			rounded_total: flt(doc.rounded_total),
+			total_taxes_and_charges: flt(doc.total_taxes_and_charges),
+			paid_amount: flt(doc.paid_amount),
+			change_amount: flt(doc.change_amount),
+			outstanding_amount: flt(doc.outstanding_amount),
+			nozom_idempotency_key: cstr(doc.nozom_idempotency_key || "").trim() || "",
+			_nozom_local_uuid: cstr(doc._nozom_local_uuid || doc.nozom_local_uuid || "").trim() || "",
+			_nozom_cart_revision: cint(doc._nozom_cart_revision) || 0,
+			nozom_recipient_name_snapshot: doc.nozom_recipient_name_snapshot || "",
+			taxes_and_charges: doc.taxes_and_charges || "",
 			items,
+			payments: (doc.payments || [])
+				.filter((p) => Math.abs(flt(p.amount)) > 0.0000001)
+				.map((p) => ({
+					mode_of_payment: p.mode_of_payment,
+					amount: flt(p.amount),
+					account: p.account || "",
+					type: p.type || "",
+				})),
 			updated_at: new Date().toISOString(),
-			schema_version: 3,
+			schema_version: 4,
 		};
 	}
 

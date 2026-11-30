@@ -47,6 +47,9 @@ def ensure_navigation():
 
 def setup_nozom_pos():
 	ensure_custom_fields()
+	# Schema only; after_install/after_migrate. No runtime cashier writes.
+	from nozom_pos.config.period_policy_custom_fields import ensure_period_policy_custom_fields
+	ensure_period_policy_custom_fields()
 	ensure_daily_sales_chart()
 	ensure_pos_workspace()
 	ensure_pos_sidebar()

@@ -24,6 +24,8 @@ nozom_pos.offline.network = (() => {
 	let last_change_at = 0;
 	let last_ok_at = 0;
 	let last_fail_at = 0;
+	// Monotonic connectivity epoch — stale success must not overwrite a newer failure.
+	let epoch = 0;
 
 	function device_is_online() {
 		return typeof navigator === "undefined" ? true : Boolean(navigator.onLine);
@@ -35,21 +37,28 @@ nozom_pos.offline.network = (() => {
 	}
 
 	function get_state() {
+		const device_online = device_is_online();
 		return {
-			online: server_available,
-			server_available,
-			device_online: device_is_online(),
+			// Effective online requires both device network and backend reachability.
+			online: Boolean(device_online && server_available),
+			server_available: Boolean(server_available),
+			device_online,
 			probed: true,
 			checking: false,
 			last_change_at,
 			last_ok_at,
 			last_fail_at,
+			epoch,
 			status: get_status(),
 		};
 	}
 
+	/**
+	 * True only when the device network is up AND the backend is known reachable.
+	 * navigator.onLine alone must never force this to true.
+	 */
 	function is_online() {
-		return Boolean(server_available);
+		return Boolean(device_is_online() && server_available);
 	}
 
 	function notify() {
@@ -67,7 +76,12 @@ nozom_pos.offline.network = (() => {
 	 * Only notify listeners when ONLINE ↔ OFFLINE actually flips.
 	 * No connectivity toasts — top-bar status is enough.
 	 */
-	function set_server_available(value, { reason = "" } = {}) {
+	function set_server_available(value, { reason = "", at_epoch = null } = {}) {
+		// Ignore stale success that raced behind a newer offline transition.
+		if (at_epoch != null && cint(at_epoch) < cint(epoch) && value) {
+			return false;
+		}
+
 		const next = Boolean(value);
 		if (next === server_available) {
 			if (next) last_ok_at = Date.now();
@@ -75,8 +89,9 @@ nozom_pos.offline.network = (() => {
 			return false;
 		}
 
-		const was_online = server_available;
+		const was_online = is_online();
 		server_available = next;
+		epoch += 1;
 		last_change_at = Date.now();
 		if (next) last_ok_at = last_change_at;
 		else last_fail_at = last_change_at;
@@ -87,21 +102,33 @@ nozom_pos.offline.network = (() => {
 
 		notify();
 
-		if (next && !was_online) {
+		const now_online = is_online();
+		if (now_online && !was_online) {
 			// Real recovery — sync worker listens and flushes pending work.
 			console.info("NOZOM POS backend ONLINE", reason || "");
-		} else if (!next && was_online) {
+		} else if (!now_online && was_online) {
 			console.info("NOZOM POS backend OFFLINE", reason || "");
 		}
 		return true;
 	}
 
+	/**
+	 * Mark backend reachable from a genuine authenticated response.
+	 * Local/client validation errors must pass { local_only: true } and will
+	 * NOT flip connectivity to ONLINE.
+	 */
 	function mark_reachable(opts = {}) {
+		if (opts.local_only) {
+			return false;
+		}
 		if (!device_is_online()) {
 			set_server_available(false, { reason: "device_offline" });
 			return false;
 		}
-		return set_server_available(true, { reason: opts.reason || "request_ok" });
+		return set_server_available(true, {
+			reason: opts.reason || "request_ok",
+			at_epoch: opts.at_epoch,
+		});
 	}
 
 	function mark_unreachable(opts = {}) {
@@ -130,6 +157,7 @@ nozom_pos.offline.network = (() => {
 			return false;
 		}
 
+		const started_epoch = epoch;
 		try {
 			const controller = new AbortController();
 			const timeout = setTimeout(() => controller.abort(), timeout_ms);
@@ -146,13 +174,55 @@ nozom_pos.offline.network = (() => {
 				clearTimeout(timeout);
 			}
 			if (response.ok) {
-				mark_reachable({ reason: "probe_ok" });
-				return true;
+				// Reject stale success that raced behind a newer offline transition.
+				mark_reachable({ reason: "probe_ok", at_epoch: started_epoch });
+				return is_online();
 			}
 			mark_unreachable({ reason: "probe_http" });
 			return false;
 		} catch (e) {
 			mark_unreachable({ reason: "probe_error" });
+			return false;
+		}
+	}
+
+	/**
+	 * Stage 58 — bounded authenticated reachability when reconnecting with
+	 * empty queues. Single short request; never on an interval / per item.
+	 */
+	async function probe_authenticated({ timeout_ms = DEFAULT_PROBE_TIMEOUT_MS } = {}) {
+		if (!device_is_online()) {
+			mark_unreachable({ reason: "device_offline" });
+			return false;
+		}
+		const started_epoch = epoch;
+		try {
+			const controller = new AbortController();
+			const timeout = setTimeout(() => controller.abort(), timeout_ms);
+			let response;
+			try {
+				response = await fetch("/api/method/frappe.auth.get_logged_user", {
+					method: "GET",
+					credentials: "same-origin",
+					cache: "no-store",
+					headers: { "X-Frappe-CSRF-Token": frappe.csrf_token || "" },
+					signal: controller.signal,
+				});
+			} finally {
+				clearTimeout(timeout);
+			}
+			if (response.status === 401 || response.status === 403) {
+				mark_reachable({ reason: "auth_probe_denied", local_only: true });
+				return false;
+			}
+			if (response.ok) {
+				mark_reachable({ reason: "auth_probe_ok", at_epoch: started_epoch });
+				return is_online();
+			}
+			mark_unreachable({ reason: "auth_probe_http" });
+			return false;
+		} catch (e) {
+			mark_unreachable({ reason: "auth_probe_error" });
 			return false;
 		}
 	}
@@ -178,16 +248,23 @@ nozom_pos.offline.network = (() => {
 		started = false;
 	}
 
+	function get_epoch() {
+		return epoch;
+	}
+
 	return {
 		start,
 		stop,
 		probe,
+		probe_authenticated,
 		ensure_fresh,
 		mark_reachable,
 		mark_unreachable,
 		is_online,
 		get_state,
 		get_status,
+		get_epoch,
+		device_is_online,
 		on_change,
 		CART_PROBE_TIMEOUT_MS,
 		DEFAULT_PROBE_TIMEOUT_MS,

@@ -11,8 +11,168 @@ nozom_pos.offline.sync_worker = (() => {
 	let controller_ctx = null;
 	let current_delay_ms = 5000;
 	let net_bound = false;
+	const TAB_ID =
+		(typeof crypto !== "undefined" && crypto.randomUUID && crypto.randomUUID()) ||
+		`tab-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+	const LEASE_ID = "sync_worker_lease";
+	const LEASE_TTL_MS = 30000;
 
 	const DELAYS_MS = [5000, 10000, 20000, 30000, 45000, 60000];
+
+	async function acquire_web_lock() {
+		if (!navigator?.locks?.request) return null;
+		return new Promise((resolve) => {
+			let releaseResolve = null;
+			const held = new Promise((r) => {
+				releaseResolve = r;
+			});
+			navigator.locks
+				.request(
+					"nozom_pos_sync_worker",
+					{ ifAvailable: true },
+					async (lock) => {
+						if (!lock) {
+							resolve({ ok: false, release: async () => {} });
+							return;
+						}
+						resolve({
+							ok: true,
+							kind: "web_lock",
+							release: async () => {
+								if (releaseResolve) {
+									releaseResolve();
+									releaseResolve = null;
+								}
+							},
+						});
+						// Resolve directly on release — no 200ms polling.
+						await held;
+					}
+				)
+				.catch(() => resolve({ ok: false, release: async () => {} }));
+		});
+	}
+
+	async function acquire_idb_lease() {
+		const now = Date.now();
+		const token = `${TAB_ID}:${now}:${Math.random().toString(16).slice(2)}`;
+		const expires_at = new Date(now + LEASE_TTL_MS).toISOString();
+		const result = await nozom_pos.offline.db.atomic_update("meta", LEASE_ID, (existing) => {
+			if (
+				existing?.owner &&
+				existing.owner !== TAB_ID &&
+				existing.expires_at &&
+				Date.parse(existing.expires_at) > now
+			) {
+				return { __abort: true, reason: "idb_lease_held" };
+			}
+			return {
+				id: LEASE_ID,
+				owner: TAB_ID,
+				token,
+				expires_at,
+				updated_at: new Date().toISOString(),
+			};
+		});
+		if (result?.__abort) {
+			return { ok: false, reason: result.reason || "idb_lease_held" };
+		}
+		const record = result?.record;
+		if (!record || record.owner !== TAB_ID || record.token !== token) {
+			return { ok: false, reason: "idb_lease_lost" };
+		}
+		return {
+			ok: true,
+			kind: "idb",
+			token,
+			release: async () => {
+				await nozom_pos.offline.db.atomic_update("meta", LEASE_ID, (cur) => {
+					if (!cur || cur.token !== token || cur.owner !== TAB_ID) {
+						return { __abort: true, reason: "not_owner" };
+					}
+					return null; // delete
+				});
+			},
+		};
+	}
+
+	async function acquire_lease() {
+		// Prefer Web Locks; fall back to atomic IndexedDB lease. Never fail open.
+		try {
+			const web = await acquire_web_lock();
+			if (web?.ok) {
+				return { ok: true, release: web.release, kind: "web_lock" };
+			}
+			if (web && !web.ok && navigator?.locks?.request) {
+				return { ok: false, reason: "web_lock_held" };
+			}
+		} catch (e) {
+			/* fall through to IDB */
+		}
+
+		try {
+			return await acquire_idb_lease();
+		} catch (e) {
+			// Fail closed — never sync without a durable lease.
+			return { ok: false, reason: "lease_storage_failed", error: String(e.message || e) };
+		}
+	}
+
+	async function renew_lease(lease) {
+		if (!lease?.ok || lease.kind === "web_lock") return true;
+		try {
+			const result = await nozom_pos.offline.db.atomic_update("meta", LEASE_ID, (existing) => {
+				if (!existing || existing.owner !== TAB_ID || existing.token !== lease.token) {
+					return { __abort: true, reason: "ownership_lost" };
+				}
+				return {
+					id: LEASE_ID,
+					owner: TAB_ID,
+					token: lease.token,
+					expires_at: new Date(Date.now() + LEASE_TTL_MS).toISOString(),
+					updated_at: new Date().toISOString(),
+				};
+			});
+			if (result?.__abort) return false;
+			return Boolean(result?.record && result.record.token === lease.token);
+		} catch (e) {
+			return false;
+		}
+	}
+
+	async function release_lease(lease) {
+		if (lease?.release) {
+			try {
+				await lease.release();
+			} catch (e) {
+				/* ignore */
+			}
+			return;
+		}
+		try {
+			await nozom_pos.offline.db.atomic_update("meta", LEASE_ID, (existing) => {
+				if (existing?.owner === TAB_ID) return null;
+				return { __abort: true, reason: "not_owner" };
+			});
+		} catch (e) {
+			/* ignore */
+		}
+	}
+
+	function authorized_controller_scope() {
+		const ctx = controller_ctx || {};
+		const controller = window.cur_pos;
+		const user = cstr(ctx.user || frappe.session?.user || "").trim();
+		const company = cstr(ctx.company || controller?.company || "").trim();
+		const pos_profile = cstr(ctx.pos_profile || controller?.pos_profile || "").trim();
+		const site = cstr(
+			ctx.site || frappe.boot?.sitename || window.location?.hostname || ""
+		).trim();
+		if (!user || user === "Guest" || !company || !pos_profile || !site) {
+			return null;
+		}
+		return { user, company, pos_profile, site };
+	}
 
 	function set_ctx(ctx) {
 		controller_ctx = ctx || null;
@@ -25,17 +185,31 @@ nozom_pos.offline.sync_worker = (() => {
 		return DELAYS_MS[Math.min(idx + 1, DELAYS_MS.length - 1)];
 	}
 
-	async function has_pending() {
+	async function has_pending(scope = null) {
 		try {
-			const counts = await nozom_pos.offline.tx_queue.counts();
+			const auth = scope || authorized_controller_scope();
+			if (!auth) {
+				// Without authorized scope we cannot safely claim pending work.
+				return false;
+			}
+			const counts = await nozom_pos.offline.tx_queue.counts(auth);
 			const cust = await nozom_pos.offline.customer_store?.list_ready?.(5);
 			const addrs = await nozom_pos.offline.address_store?.list_ready?.(5);
-			const drafts = await nozom_pos.offline.draft_store?.list_ready?.(5);
+			const drafts = await nozom_pos.offline.draft_store?.list_ready?.(5, auth);
+			let unresolved = 0;
+			try {
+				unresolved = cint(
+					await nozom_pos.offline.checkout_identity?.count_unresolved?.(auth)
+				);
+			} catch (e) {
+				unresolved = 0;
+			}
 			return (
 				cint(counts.queued) + cint(counts.syncing) + cint(counts.failed) > 0 ||
 				Boolean(cust?.length) ||
 				Boolean(addrs?.length) ||
-				Boolean(drafts?.length)
+				Boolean(drafts?.length) ||
+				unresolved > 0
 			);
 		} catch (e) {
 			return false;
@@ -142,20 +316,42 @@ nozom_pos.offline.sync_worker = (() => {
 		const batch = await store.list_ready(limit);
 		if (!batch.length) return { synced: 0, failed: 0, conflicts: 0 };
 
+		// Stage 35 — scrub invalid optional phones before sync (preserve identities).
+		const prepared = [];
+		for (const row of batch) {
+			let working = row;
+			const phone = cstr(row?.payload?.mobile_no || "").trim();
+			if (phone && store.is_valid_phone && !store.is_valid_phone(phone)) {
+				const scrub = await store.scrub_phone_and_requeue?.(row);
+				if (scrub?.scrubbed) {
+					console.info("NOZOM POS STAGE 35: Invalid phone removed", scrub.previous);
+					working = {
+						...row,
+						payload: { ...(row.payload || {}), mobile_no: "" },
+						status: "QUEUED",
+						last_error: null,
+						error_code: null,
+						permanent: false,
+					};
+				}
+			}
+			prepared.push(working);
+		}
+
 		const request = nozom_pos.offline.request;
 		let response = null;
 		try {
 			const r = request
 				? await request.call({
 						method: "nozom_pos.api.offline.sync_customers",
-						args: { payloads: batch },
+						args: { payloads: prepared },
 						timeout_ms: 12000,
 						timeout_label: "customer_sync",
 				  })
 				: await new Promise((resolve, reject) => {
 						frappe.call({
 							method: "nozom_pos.api.offline.sync_customers",
-							args: { payloads: batch },
+							args: { payloads: prepared },
 							freeze: false,
 							callback: (res) => resolve(res),
 							error: (err) => reject(err),
@@ -165,10 +361,10 @@ nozom_pos.offline.sync_worker = (() => {
 			nozom_pos.offline.network.mark_reachable({ reason: "customer_sync_ok" });
 		} catch (err) {
 			nozom_pos.offline.network.mark_unreachable({ reason: "customer_sync_transport" });
-			for (const row of batch) {
+			for (const row of prepared) {
 				await store.mark_failed(row, err?.message || __("Network error while syncing customers"));
 			}
-			return { synced: 0, failed: batch.length, conflicts: 0 };
+			return { synced: 0, failed: prepared.length, conflicts: 0 };
 		}
 
 		const results = response.results || [];
@@ -176,8 +372,8 @@ nozom_pos.offline.sync_worker = (() => {
 		let failed = 0;
 		let conflicts = 0;
 
-		for (let i = 0; i < batch.length; i++) {
-			const row = batch[i];
+		for (let i = 0; i < prepared.length; i++) {
+			const row = prepared[i];
 			const result =
 				results.find((r) => r.local_customer_id === row.local_customer_id) ||
 				results.find((r) => r.idempotency_key === row.idempotency_key) ||
@@ -203,11 +399,34 @@ nozom_pos.offline.sync_worker = (() => {
 					}
 				}
 				synced += 1;
-			} else if (result.status === "CONFLICT") {
-				await store.mark_failed(row, result.message || result.error_code, true);
+			} else if (
+				result.status === "CONFLICT" ||
+				result.error_code === "VALIDATION_FAILED"
+			) {
+				const msg = result.message || result.error_code || "";
+				const phone_like =
+					/phone|هاتف|invalidphonenumber/i.test(cstr(msg)) &&
+					cstr(row?.payload?.mobile_no || "").trim();
+				if (phone_like && store.scrub_phone_and_requeue) {
+					const scrub = await store.scrub_phone_and_requeue(row);
+					if (scrub?.scrubbed) {
+						console.info("NOZOM POS STAGE 35: Invalid phone removed + retry", scrub.previous);
+						failed += 1; // leave QUEUED for next flush; do not permanent-block
+						continue;
+					}
+				}
+				await store.mark_failed(row, msg || __("Customer sync conflict"), true, {
+					error_code: result.error_code || "VALIDATION_FAILED",
+					permanent: true,
+				});
 				conflicts += 1;
 			} else {
-				await store.mark_failed(row, result.message || result.error_code || __("Customer sync failed"));
+				await store.mark_failed(
+					row,
+					result.message || result.error_code || __("Customer sync failed"),
+					false,
+					{ error_code: result.error_code || null }
+				);
 				failed += 1;
 			}
 		}
@@ -328,13 +547,10 @@ nozom_pos.offline.sync_worker = (() => {
 	}
 
 	async function flush({ limit = 10 } = {}) {
-		if (running) return { skipped: true };
-		if (!nozom_pos.offline.network.is_online()) {
-			if (await has_pending()) schedule_retry(current_delay_ms || DELAYS_MS[0]);
-			return { offline: true };
-		}
-
+		// Same-tab guard BEFORE any await — prevents reentry from reconnect/timers.
+		if (running) return { skipped: true, reason: "already_running" };
 		running = true;
+		let lease = null;
 		let summary = {
 			synced: 0,
 			failed: 0,
@@ -343,15 +559,65 @@ nozom_pos.offline.sync_worker = (() => {
 			customers: null,
 			addresses: null,
 			drafts: null,
+			tab_id: TAB_ID,
 		};
 
 		try {
+			const scope = authorized_controller_scope();
+			if (!scope) {
+				return { skipped: true, reason: "missing_authorized_scope" };
+			}
+			summary.scope = scope;
+
+			// Avoid unnecessary network when there is no pending work for this scope.
+			if (!(await has_pending(scope))) {
+				return { skipped: true, reason: "no_pending_work" };
+			}
+
+			const verified = await verify_session_before_sync();
+			if (!verified.ok) {
+				nozom_pos.offline.boot?.set_readiness?.(
+					"auth_required",
+					__("Authorization verification required")
+				);
+				schedule_retry(next_delay(current_delay_ms || DELAYS_MS[0]));
+				return { skipped: true, reason: verified.reason || "auth_required" };
+			}
+			if (!nozom_pos.offline.network.is_online()) {
+				schedule_retry(current_delay_ms || DELAYS_MS[0]);
+				return { offline: true };
+			}
+
+			lease = await acquire_lease();
+			if (!lease?.ok) {
+				return { skipped: true, reason: lease?.reason || "lease_held_by_other_tab" };
+			}
+
+			if (!(await renew_lease(lease))) {
+				return { skipped: true, reason: "lease_ownership_lost" };
+			}
+
+			// Recover abandoned SYNCING rows for this authorized scope before flush.
+			await nozom_pos.offline.tx_queue.recover_stale_syncing?.({
+				max_age_ms: 120000,
+				scope,
+			});
+
 			// Customer → Address → Draft/Invoice
 			summary.customers = await flush_customers({ limit: 20 });
+			if (!(await renew_lease(lease))) {
+				return { skipped: true, reason: "lease_ownership_lost", ...summary };
+			}
 			summary.addresses = await flush_addresses({ limit: 20 });
+			if (!(await renew_lease(lease))) {
+				return { skipped: true, reason: "lease_ownership_lost", ...summary };
+			}
 			summary.drafts = await flush_drafts({ limit: 20 });
+			if (!(await renew_lease(lease))) {
+				return { skipped: true, reason: "lease_ownership_lost", ...summary };
+			}
 
-			const ready = await nozom_pos.offline.tx_queue.list_ready(limit);
+			const ready = await nozom_pos.offline.tx_queue.list_ready(limit, scope);
 			const batch = [];
 			for (const tx of ready) {
 				try {
@@ -380,22 +646,40 @@ nozom_pos.offline.sync_worker = (() => {
 							});
 							continue;
 						}
-						next = {
-							...next,
-							customer_address: server_addr,
-							shipping_address_name: server_addr,
-							local_address_id: local_addr,
-						};
+						// Remap only the local address fields that actually matched —
+						// never force billing and shipping to the same server name.
+						const patch = { local_address_id: local_addr };
+						if (
+							nozom_pos.offline.address_store?.is_local_id?.(next.customer_address) &&
+							next.customer_address === local_addr
+						) {
+							patch.customer_address = server_addr;
+							next.customer_address = server_addr;
+						}
+						if (
+							nozom_pos.offline.address_store?.is_local_id?.(
+								next.shipping_address_name
+							) &&
+							next.shipping_address_name === local_addr
+						) {
+							patch.shipping_address_name = server_addr;
+							next.shipping_address_name = server_addr;
+						}
+						next = { ...next, ...patch };
 					}
 
 					if (next.customer !== tx.customer || next.customer_address !== tx.customer_address) {
-						await nozom_pos.offline.tx_queue.update(tx.id, {
-							customer: next.customer,
-							local_customer_id: next.local_customer_id || tx.local_customer_id,
-							customer_address: next.customer_address,
-							shipping_address_name: next.shipping_address_name,
-							local_address_id: next.local_address_id || tx.local_address_id,
-						});
+						await nozom_pos.offline.tx_queue.update(
+							tx.id,
+							{
+								customer: next.customer,
+								local_customer_id: next.local_customer_id || tx.local_customer_id,
+								customer_address: next.customer_address,
+								shipping_address_name: next.shipping_address_name,
+								local_address_id: next.local_address_id || tx.local_address_id,
+							},
+							scope
+						);
 					}
 					batch.push(next);
 				} catch (dep_err) {
@@ -415,12 +699,18 @@ nozom_pos.offline.sync_worker = (() => {
 			}
 
 			for (const tx of batch) {
-				await nozom_pos.offline.tx_queue.update(tx.id, {
-					status: "SYNCING",
-					sync_status: "SYNCING",
-				});
+				await nozom_pos.offline.tx_queue.update(
+					tx.id,
+					{ status: "SYNCING", sync_status: "SYNCING" },
+					scope
+				);
 			}
-			await refresh_ui();
+			await refresh_ui(scope);
+
+			// Renew lease during long request window.
+			if (!(await renew_lease(lease))) {
+				return { skipped: true, reason: "lease_ownership_lost", ...summary };
+			}
 
 			const request = nozom_pos.offline.request;
 			let response = null;
@@ -493,6 +783,12 @@ nozom_pos.offline.sync_worker = (() => {
 				if (result.local_uuid) by_local[result.local_uuid] = result;
 			});
 
+			// Stop applying results if ownership was lost mid-flight —
+			// prevent stale workers overwriting final queue states.
+			if (!(await renew_lease(lease))) {
+				return { skipped: true, reason: "lease_ownership_lost", ...summary };
+			}
+
 			for (const tx of batch) {
 				const result =
 					by_local[tx.id] ||
@@ -502,7 +798,7 @@ nozom_pos.offline.sync_worker = (() => {
 						message: __("Missing result for queued sale"),
 					};
 
-				await apply_result(tx, result);
+				await apply_result(tx, result, scope);
 
 				// SYNCED: top-bar Sync status is enough — no success toast
 				if (result.status === "CONFLICT") {
@@ -531,26 +827,48 @@ nozom_pos.offline.sync_worker = (() => {
 				});
 			}
 
-			if (await has_pending()) {
+			if (await has_pending(scope)) {
 				schedule_retry(DELAYS_MS[0]);
 			} else {
 				current_delay_ms = DELAYS_MS[0];
 			}
 		} finally {
-			running = false;
-			await refresh_ui();
+			// Keep same-tab running guard active until lock release has completed.
+			try {
+				await release_lease(lease);
+			} finally {
+				running = false;
+			}
+			await refresh_ui(authorized_controller_scope());
 		}
 
 		return summary;
 	}
 
-	async function refresh_ui() {
-		const counts = await nozom_pos.offline.tx_queue.counts();
+	async function refresh_ui(scope = null) {
+		const auth = scope || authorized_controller_scope();
+		const counts = auth
+			? await nozom_pos.offline.tx_queue.counts(auth)
+			: { queued: 0, syncing: 0, failed: 0, conflicts: 0 };
+		let cust = { queued: 0, failed: 0, conflicts: 0, syncing: 0 };
+		let addr = { queued: 0, failed: 0, conflicts: 0, syncing: 0 };
+		try {
+			cust = (await nozom_pos.offline.customer_store?.counts?.()) || cust;
+		} catch (e) {
+			/* ignore */
+		}
+		try {
+			addr = (await nozom_pos.offline.address_store?.counts?.()) || addr;
+		} catch (e) {
+			/* ignore */
+		}
+		// Include customer/address queues so Synced is never shown while deps pending.
 		nozom_pos.offline.status_ui.update({
 			online: nozom_pos.offline.network.is_online(),
-			queued: counts.queued,
-			syncing: counts.syncing,
-			conflicts: counts.conflicts,
+			queued: cint(counts.queued) + cint(cust.queued) + cint(addr.queued),
+			failed: cint(counts.failed) + cint(cust.failed) + cint(addr.failed),
+			syncing: cint(counts.syncing) + cint(cust.syncing) + cint(addr.syncing),
+			conflicts: cint(counts.conflicts) + cint(cust.conflicts) + cint(addr.conflicts),
 		});
 		if (nozom_pos.offline.refresh_status) {
 			await nozom_pos.offline.refresh_status();
@@ -586,43 +904,176 @@ nozom_pos.offline.sync_worker = (() => {
 		}, current_delay_ms);
 	}
 
-	function apply_result(tx, result) {
+	async function apply_result(tx, result, scope = null) {
+		const auth = scope || authorized_controller_scope();
 		if (result.status === "SYNCED") {
-			return nozom_pos.offline.tx_queue.update(tx.id, {
-				status: "SYNCED",
-				sync_status: "SYNCED",
-				server_doctype: result.doctype,
-				server_name: result.name,
-				last_error: null,
-				error_code: null,
-				next_retry_at: null,
-				synced_at: new Date().toISOString(),
-			});
+			const key_ok =
+				!result.idempotency_key ||
+				cstr(result.idempotency_key) === cstr(tx.idempotency_key);
+			const local_ok =
+				!result.local_uuid ||
+				cstr(result.local_uuid) === cstr(tx.id) ||
+				cstr(result.local_uuid) === cstr(tx.local_uuid);
+			const identity_ok = key_ok && local_ok;
+			const has_server = Boolean(result.name) && Boolean(result.doctype);
+			const reconciled = result.financially_reconciled === true;
+
+			if (!identity_ok || !has_server || !reconciled) {
+				return nozom_pos.offline.tx_queue.update(
+					tx.id,
+					{
+						status: "CONFLICT",
+						sync_status: "CONFLICT",
+						last_error: !reconciled
+							? __("Server response missing financial reconciliation.")
+							: __("Sync response identity does not match queued sale."),
+						error_code: "RESULT_INTEGRITY",
+						server_doctype: result.doctype || tx.server_doctype || null,
+						server_name: result.name || tx.server_name || null,
+						financial_differences:
+							result.differences || result.financial_differences || null,
+						financial_expected: result.expected || null,
+						financial_actual: result.actual || null,
+						retry_count: cint(tx.retry_count) + 1,
+						next_retry_at: null,
+					},
+					auth
+				);
+			}
+
+			// Durable queue update FIRST — only then volatile reconciliation.
+			const updated = await nozom_pos.offline.tx_queue.update(
+				tx.id,
+				{
+					status: "SYNCED",
+					sync_status: "SYNCED",
+					server_doctype: result.doctype,
+					server_name: result.name,
+					financially_reconciled: true,
+					last_error: null,
+					error_code: null,
+					next_retry_at: null,
+					synced_at: new Date().toISOString(),
+				},
+				auth
+			);
+			if (!updated || updated.status !== "SYNCED") {
+				return nozom_pos.offline.tx_queue.update(
+					tx.id,
+					{
+						status: "CONFLICT",
+						sync_status: "CONFLICT",
+						last_error: __("Durable queue update failed after server sync."),
+						error_code: "QUEUE_WRITE_FAILED",
+						server_doctype: result.doctype,
+						server_name: result.name,
+					},
+					auth
+				);
+			}
+			try {
+				const sync = nozom_pos.offline.volatile_sync;
+				if (sync?.refresh_after_invoice && result.name) {
+					Promise.resolve(
+						sync.refresh_after_invoice({
+							controller: window.cur_pos,
+							invoice_name: result.name,
+							doctype: result.doctype || "POS Invoice",
+							local_invoice_id: tx.id || tx.local_uuid || tx.local_receipt_no,
+						})
+					).catch((e) => console.warn("NOZOM POS volatile post-sync refresh:", e));
+				}
+			} catch (e) {
+				/* refresh failure must not affect sync result */
+			}
+			return updated;
 		}
 
 		if (result.status === "CONFLICT") {
-			return nozom_pos.offline.tx_queue.update(tx.id, {
-				status: "CONFLICT",
-				sync_status: "CONFLICT",
-				last_error: result.message || result.error_code,
-				error_code: result.error_code || "BUSINESS_CONFLICT",
-				retry_count: cint(tx.retry_count) + 1,
-				next_retry_at: null,
-			});
+			// Preserve financial differences — retry/discard must not conceal them.
+			return nozom_pos.offline.tx_queue.update(
+				tx.id,
+				{
+					status: "CONFLICT",
+					sync_status: "CONFLICT",
+					last_error: result.message || result.error_code,
+					error_code: result.error_code || "BUSINESS_CONFLICT",
+					server_doctype: result.doctype || tx.server_doctype || null,
+					server_name: result.name || tx.server_name || null,
+					financial_differences:
+						result.differences || result.financial_differences || null,
+					financial_expected: result.expected || null,
+					financial_actual: result.actual || null,
+					retry_count: cint(tx.retry_count) + 1,
+					next_retry_at: null,
+				},
+				auth
+			);
 		}
 
 		const retry_count = cint(tx.retry_count) + 1;
 		return nozom_pos.offline.tx_queue.mark_failed(
 			tx.id,
 			result.message || result.error_code || __("Sync failed"),
-			retry_count
+			retry_count,
+			auth
 		);
 	}
 
+	let last_verified_at = 0;
+
+	async function verify_session_before_sync({ force = false } = {}) {
+		// Do not treat no_controller or cached session alone as authorized.
+		const scope = authorized_controller_scope();
+		if (!scope) {
+			return { ok: false, reason: "missing_authorized_scope" };
+		}
+		const net = nozom_pos.offline.network;
+		if (!force && net?.is_online?.() && Date.now() - last_verified_at < 15000) {
+			return { ok: true, cached: true, scope };
+		}
+		const reachable = await net.probe({ timeout_ms: 3000 });
+		if (!reachable) return { ok: false, reason: "unreachable" };
+		try {
+			if (!scope.user || scope.user === "Guest") {
+				return { ok: false, reason: "unauthenticated" };
+			}
+			last_verified_at = Date.now();
+			return { ok: true, scope };
+		} catch (e) {
+			return { ok: false, reason: String(e.message || e) };
+		}
+	}
+
 	async function on_browser_online() {
-		if (!(await has_pending())) return;
-		current_delay_ms = DELAYS_MS[0];
-		schedule_retry(800);
+		// Schedule only — never call flush inline from network events (prevents recursion).
+		const pending = await has_pending();
+		if (pending) {
+			current_delay_ms = DELAYS_MS[0];
+			schedule_retry(800);
+		}
+
+		// Stage 58 — reconnect without pending queue work: one bounded authenticated
+		// reachability check (no polling, no per-item ping, no cart mutation).
+		try {
+			const net = nozom_pos.offline.network;
+			if (!net?.is_online?.()) {
+				await net?.probe_authenticated?.({ timeout_ms: 3000 });
+			}
+			const controller = window.cur_pos;
+			const scope = authorized_controller_scope() || {
+				pos_profile: controller?.pos_profile,
+				company: controller?.company,
+				pos_opening: controller?.pos_opening,
+				user: frappe.session.user,
+			};
+			await nozom_pos.offline.checkout_identity?.run_recovery?.(scope, {
+				controller,
+			});
+			await controller?.recover_unresolved_checkouts?.({ reason: "browser_online" });
+		} catch (e) {
+			console.warn("NOZOM POS reconnect recovery:", e);
+		}
 	}
 
 	function start() {
@@ -630,8 +1081,7 @@ nozom_pos.offline.sync_worker = (() => {
 			net_bound = true;
 			nozom_pos.offline.network.on_change((net) => {
 				if (net.online) {
-					current_delay_ms = DELAYS_MS[0];
-					flush();
+					on_browser_online();
 				} else {
 					has_pending().then((pending) => {
 						if (pending) schedule_retry(DELAYS_MS[0]);
@@ -653,5 +1103,8 @@ nozom_pos.offline.sync_worker = (() => {
 		refresh_ui,
 		on_browser_online,
 		schedule_retry,
+		acquire_lease,
+		release_lease,
+		TAB_ID,
 	};
 })();

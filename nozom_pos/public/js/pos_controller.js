@@ -12,15 +12,82 @@ erpnext.PointOfSale.Controller = class {
 		});
 	}
 
-	check_opening_entry() {
-		this.fetch_opening_entry().then((r) => {
-			if (r.message.length) {
-				// assuming only one opening voucher is available for the current user
-				this.prepare_app_defaults(r.message[0]);
-			} else {
-				this.create_opening_voucher();
+	async load_cached_opening_entry() {
+		const boot = window.nozom_pos?.offline?.boot;
+		const catalog = window.nozom_pos?.offline?.catalog;
+		if (!boot && !catalog) return null;
+		try {
+			const configs = (await nozom_pos.offline.db?.get_all?.("config")) || [];
+			const user = frappe.session.user;
+			const boot_rec =
+				configs.find(
+					(r) =>
+						r?.type === "offline_boot" &&
+						r.user === user &&
+						r.offline_authorization?.entitlement_ok !== false &&
+						boot?.authorization_still_valid?.(r)
+				) || null;
+			if (boot_rec?.pos_opening) {
+				return {
+					name: boot_rec.pos_opening,
+					company: boot_rec.company,
+					pos_profile: boot_rec.pos_profile,
+					period_start_date: boot_rec.prepared_at || null,
+					_from_offline_boot: true,
+				};
 			}
-		});
+			const pos_configs = configs.filter((r) => r?.type === "pos_config" && r.user === user);
+			const cfg = pos_configs.sort((a, b) => String(b.cached_at || "").localeCompare(String(a.cached_at || "")))[0];
+			if (cfg?.pos_opening) {
+				return {
+					name: cfg.pos_opening,
+					company: cfg.company,
+					pos_profile: cfg.pos_profile,
+					period_start_date: cfg.cached_at || null,
+					_from_offline_boot: true,
+				};
+			}
+		} catch (e) {
+			console.warn("NOZOM POS cached opening load failed:", e);
+		}
+		return null;
+	}
+
+	check_opening_entry() {
+		const offline = window.nozom_pos?.offline?.network && !nozom_pos.offline.network.is_online();
+		const start_from_cache = async () => {
+			const cached = await this.load_cached_opening_entry();
+			if (cached) {
+				this.prepare_app_defaults(cached);
+				return;
+			}
+			frappe.msgprint({
+				title: __("Offline data incomplete"),
+				indicator: "orange",
+				message: __(
+					"Offline data incomplete. Open POS online once to prepare."
+				),
+			});
+		};
+
+		if (offline) {
+			start_from_cache();
+			return;
+		}
+
+		this.fetch_opening_entry()
+			.then((r) => {
+				if (r.message?.length) {
+					this.prepare_app_defaults(r.message[0]);
+				} else {
+					this.create_opening_voucher();
+				}
+			})
+			.catch(async (e) => {
+				console.warn("NOZOM POS opening entry fetch failed; trying offline boot", e);
+				nozom_pos.offline?.network?.mark_unreachable?.({ reason: "opening_fetch" });
+				await start_from_cache();
+			});
 	}
 
 	create_opening_voucher() {
@@ -48,6 +115,15 @@ erpnext.PointOfSale.Controller = class {
 		this.item_stock_map = {};
 		this.settings = {};
 
+		const offline =
+			Boolean(data?._from_offline_boot) ||
+			(window.nozom_pos?.offline?.network && !nozom_pos.offline.network.is_online());
+
+		if (offline) {
+			await this.prepare_app_defaults_offline(data);
+			return;
+		}
+
 		frappe.db.get_value("Stock Settings", undefined, "allow_negative_stock").then(({ message }) => {
 			this.allow_negative_stock = flt(message.allow_negative_stock) || false;
 		});
@@ -60,15 +136,49 @@ erpnext.PointOfSale.Controller = class {
 			callback: (res) => {
 				const profile = res.message;
 				Object.assign(this.settings, profile);
-				this.settings.customer_groups = profile.customer_groups.map((group) => group.name);
+				// POS Profile child rows: use Customer Group link, never child-table row.name.
+				this.settings.customer_groups = (profile.customer_groups || [])
+					.map((group) => group.customer_group || group.name)
+					.filter(Boolean);
 				this.settings.frm_doctype = invoice_doctype;
 				this.make_app();
+			},
+			error: async () => {
+				nozom_pos.offline?.network?.mark_unreachable?.({ reason: "pos_profile_fetch" });
+				await this.prepare_app_defaults_offline(data);
 			},
 		});
 
 		this.fetch_invoice_fields();
 		this.setup_listener_for_pos_closing();
 		//this.check_outdated_pos_opening_entry();
+	}
+
+	async prepare_app_defaults_offline(data) {
+		const config =
+			(await nozom_pos.offline?.catalog?.get_pos_config?.(this.pos_profile)) || {};
+		const boot =
+			(await nozom_pos.offline?.boot?.load_boot_context?.({
+				pos_profile: this.pos_profile,
+				company: this.company,
+				user: frappe.session.user,
+			})) || {};
+		const settings = config.settings || {};
+		Object.assign(this.settings, settings);
+		this.settings.warehouse = settings.warehouse || boot.warehouse || config.warehouse || "";
+		this.settings.selling_price_list =
+			settings.selling_price_list || boot.selling_price_list || config.price_list || "";
+		this.settings.currency = settings.currency || boot.currency || "";
+		this.settings.customer = settings.customer || boot.default_customer || "";
+		this.settings.payments = settings.payments || boot.payment_methods || [];
+		this.settings.frm_doctype =
+			settings.frm_doctype || boot.frm_doctype || "POS Invoice";
+		this.settings.customer_groups = (settings.customer_groups || [])
+			.map((group) => group.customer_group || group.name || group)
+			.filter(Boolean);
+		this.allow_negative_stock = Boolean(settings.allow_negative_stock);
+		this.make_app();
+		this.setup_listener_for_pos_closing();
 	}
 
 	async fetch_invoice_fields() {
@@ -223,24 +333,50 @@ erpnext.PointOfSale.Controller = class {
 	}
 
 	make_app() {
-		this.prepare_dom();
-		this.prepare_components();
-		this.prepare_menu();
-		this.prepare_btns();
-		this.init_offline_layer();
-		this.make_new_invoice().then(() => this.maybe_restore_local_cart());
-		// POS-only language (localStorage) — never User/Desk language
-		nozom_pos.i18n?.boot_on_pos?.().then(() => {
+		const opening = this.pos_opening;
+
+		if (this._nozom_app_opening === opening && this._nozom_app_init) {
+			return this._nozom_app_init;
+		}
+
+		this._nozom_app_opening = opening;
+
+		this._nozom_app_init = Promise.resolve().then(async () => {
+			this.prepare_dom();
+			this.prepare_components();
+			this.prepare_menu();
 			this.prepare_btns();
-			nozom_pos.i18n?.refresh_pos_ui?.();
-			this.cart?.update_customer_section?.();
+			this.init_offline_layer();
+
+			await this.make_new_invoice();
+			await this.maybe_restore_local_cart();
+			await this.recover_unresolved_checkouts({ reason: "pos_init" });
+			await nozom_pos.i18n?.boot_on_pos?.();
+
+			this.prepare_btns();
+
+			if (this.frm?.doc) {
+				nozom_pos.i18n?.refresh_pos_ui?.();
+			}
+
+			return this;
 		});
+
+		this._nozom_app_init.catch((error) => {
+			console.error("NOZOM POS initialization failed:", error);
+		});
+
+		return this._nozom_app_init;
 	}
 
 	prepare_dom() {
-		this.wrapper.append(`<div class="point-of-sale-app"></div>`);
+		if (this.$components_wrapper?.[0]?.isConnected) {
+			this.$components_wrapper.empty();
+			return;
+		}
 
-		this.$components_wrapper = this.wrapper.find(".point-of-sale-app");
+		this.$components_wrapper = $('<div class="point-of-sale-app"></div>');
+		this.$components_wrapper.appendTo(this.wrapper);
 	}
 
 	init_offline_layer() {
@@ -257,7 +393,9 @@ erpnext.PointOfSale.Controller = class {
 				price_list: this.settings?.selling_price_list,
 			})
 			.then(async () => {
-				if (nozom_pos.offline.network?.is_online?.() && nozom_pos.offline.preload) {
+				if (!nozom_pos.offline.preload) return;
+				const online = nozom_pos.offline.network?.is_online?.();
+				if (online) {
 					try {
 						await nozom_pos.offline.payment_modes?.refresh_from_server?.(this, {
 							sync_frm: true,
@@ -265,16 +403,17 @@ erpnext.PointOfSale.Controller = class {
 					} catch (e) {
 						console.warn("NOZOM POS payment modes boot refresh failed:", e);
 					}
-					try {
-						await nozom_pos.offline.preload.preload_all(this);
-					} catch (e) {
-						console.warn("NOZOM POS preload failed:", e);
-					}
+				}
+				try {
+					// Online preparation OR cold offline restore from authorized cache.
+					await nozom_pos.offline.preload.preload_all(this);
+				} catch (e) {
+					console.warn("NOZOM POS preload failed:", e);
 				}
 			})
 			.catch((e) => console.warn("NOZOM POS offline init failed:", e));
 
-		$(window).on("beforeunload.nozom_pos_cart", () => {
+		$(window).off("beforeunload.nozom_pos_cart").on("beforeunload.nozom_pos_cart", () => {
 			if (!window.nozom_pos?.offline?.cart || !this.frm?.doc) return;
 			if (this._restoring_local_cart) return;
 			nozom_pos.offline.cart.flush_sync(this.frm, this.get_cart_persist_ctx());
@@ -282,19 +421,111 @@ erpnext.PointOfSale.Controller = class {
 	}
 
 	get_cart_persist_ctx() {
+		const doc = this.frm?.doc || {};
 		return {
 			pos_profile: this.pos_profile,
 			company: this.company,
 			pos_opening: this.pos_opening,
 			user: frappe.session.user,
 			settings: this.settings,
+			local_uuid: cstr(doc._nozom_local_uuid || doc.nozom_local_uuid || "").trim() || null,
+			idempotency_key: cstr(doc.nozom_idempotency_key || "").trim() || null,
 		};
+	}
+
+	bump_cart_revision() {
+		if (!this.frm?.doc) return 0;
+		this.frm.doc._nozom_cart_revision = cint(this.frm.doc._nozom_cart_revision) + 1;
+		return this.frm.doc._nozom_cart_revision;
+	}
+
+	/**
+	 * Stage 55/58 — mint durable checkout identity before any committing request.
+	 */
+	async ensure_checkout_identity() {
+		const identity = window.nozom_pos?.offline?.checkout_identity;
+		if (!identity?.ensure_for_checkout) {
+			return null;
+		}
+		nozom_pos.offline.totals?.prepare_for_online_save?.(this.frm);
+		const record = await identity.ensure_for_checkout(this.frm, this.get_cart_persist_ctx());
+		identity.assert_may_commit?.(record);
+		return record;
+	}
+
+	/**
+	 * Stage 58 — reconcile unresolved checkout identities after init / reconnect / reload.
+	 */
+	async recover_unresolved_checkouts({ reason = "" } = {}) {
+		const identity = window.nozom_pos?.offline?.checkout_identity;
+		if (!identity?.run_recovery) return null;
+		const scope = {
+			...this.get_cart_persist_ctx(),
+			site: frappe.boot?.sitename || window.location?.hostname || "",
+		};
+		try {
+			const result = await identity.run_recovery(scope, { controller: this });
+			const pending = cint(result?.pending_unresolved) || (result?.unresolved || []).length;
+			if (pending && window.nozom_pos?.offline?.status_ui) {
+				nozom_pos.offline.status_ui.update({
+					unresolved_checkouts: pending,
+					message:
+						pending > 0
+							? __("Verifying {0} unresolved checkout(s)…", [pending])
+							: "",
+				});
+			}
+			if (result?.results?.some((r) => r.status === "CONFIRMED_SERVER")) {
+				(nozom_pos.notify || frappe.show_alert)({
+					indicator: "green",
+					message: __("A previous checkout was confirmed on the server."),
+				});
+			}
+			if (reason && result?.pending_unresolved) {
+				console.info("NOZOM POS checkout recovery", reason, result);
+			}
+			return result;
+		} catch (e) {
+			console.warn("NOZOM POS checkout recovery failed:", e);
+			return { ok: false, error: e };
+		}
+	}
+
+	async reconcile_duplicate_identity_error(err) {
+		const identity = window.nozom_pos?.offline?.checkout_identity;
+		const key = cstr(this.frm?.doc?.nozom_idempotency_key || "").trim();
+		const local_uuid = cstr(
+			this.frm?.doc?._nozom_local_uuid || this.frm?.doc?.nozom_local_uuid || ""
+		).trim();
+		if (!identity || !key || !local_uuid) return null;
+		const title = cstr(err?.title || err?.exc_type || err?.message || "");
+		const is_dup =
+			/DuplicateEntryError|NOZOM_CHECKOUT_IDENTITY_EXISTS|already exists for this checkout identity/i.test(
+				title
+			) || /DuplicateEntryError/i.test(cstr(err?.exc_type || ""));
+		if (!is_dup) return null;
+		try {
+			const record = await identity.load(local_uuid);
+			const hit = await identity.lookup_server(key);
+			const result = identity.reconcile_server_hit(record, hit);
+			if (result?.ok && result.status === "CONFIRMED_SERVER") {
+				await identity.mark_confirmed_server(local_uuid, {
+					doctype: result.doctype,
+					name: result.name,
+				});
+				return result;
+			}
+			return result;
+		} catch (e) {
+			return { ok: false, error: e, fail_closed: true };
+		}
 	}
 
 	schedule_cart_persist() {
 		if (!window.nozom_pos?.offline?.cart || !this.frm?.doc) return;
 		if (this._restoring_local_cart) return;
 
+		this.bump_cart_revision();
 		clearTimeout(this._cart_persist_timer);
 		this._cart_persist_timer = setTimeout(() => {
 			this.persist_local_cart();
@@ -466,6 +697,34 @@ erpnext.PointOfSale.Controller = class {
 			} else if (flt(snapshot.discount_amount)) {
 				await this.frm.set_value("discount_amount", snapshot.discount_amount);
 			}
+
+			if (cstr(snapshot.apply_discount_on || "").trim()) {
+				const basis = cstr(snapshot.apply_discount_on).trim();
+				if (nozom_pos.offline?.model_integrity?.set_parent_field) {
+					nozom_pos.offline.model_integrity.set_parent_field(
+						this.frm,
+						"apply_discount_on",
+						basis
+					);
+				} else {
+					this.frm.doc.apply_discount_on = basis;
+				}
+			} else {
+				nozom_pos.offline?.totals?.ensure_apply_discount_on?.(this.frm.doc, this.frm);
+			}
+
+			if (cstr(snapshot._nozom_local_uuid || "").trim()) {
+				this.frm.doc._nozom_local_uuid = cstr(snapshot._nozom_local_uuid).trim();
+				this.frm.doc.nozom_local_uuid = this.frm.doc._nozom_local_uuid;
+			}
+			if (cstr(snapshot.nozom_idempotency_key || "").trim()) {
+				this.frm.doc.nozom_idempotency_key = cstr(snapshot.nozom_idempotency_key).trim();
+			}
+			if (cstr(snapshot.nozom_recipient_name_snapshot || "").trim()) {
+				this.frm.doc.nozom_recipient_name_snapshot = snapshot.nozom_recipient_name_snapshot;
+			}
+
+			nozom_pos.offline?.totals?.prepare_for_online_save?.(this.frm);
 
 			this.cart?.load_invoice?.();
 			if (snapshot._nozom_local_draft_id) {
@@ -739,6 +998,9 @@ erpnext.PointOfSale.Controller = class {
 					local_draft.server_draft_name
 				);
 			}
+
+
+            nozom_pos.offline.totals.prepare_for_online_save(this.frm);
 
 			await this.frm.save();
 			if (local_draft) {
@@ -1136,14 +1398,23 @@ erpnext.PointOfSale.Controller = class {
 			frm.refresh_field("items");
 		}
 
+		// Stage 55 Finding A: prepare BEFORE hooks is insufficient — hooks / native
+		// recalculation may clear or leave required financial fields empty.
+		// Prepare once before hooks, then again immediately before mandatory check
+		// and again immediately before serialization.
+		nozom_pos.offline.totals?.prepare_for_online_save?.(frm);
+
 		frappe.validated = true;
 		await frm.script_manager.trigger("before_submit");
 		if (!frappe.validated) {
 			const err = new Error(__("Could not submit invoice."));
 			err.nozom_application_error = true;
 			err.exc_type = "ValidationError";
+			err.nozom_local_validation = true;
 			throw err;
 		}
+
+		nozom_pos.offline.totals?.prepare_for_online_save?.(frm);
 
 		if (typeof frappe.ui.form.check_mandatory === "function") {
 			const ok = frappe.ui.form.check_mandatory(frm);
@@ -1151,6 +1422,8 @@ erpnext.PointOfSale.Controller = class {
 				const err = new Error(__("Please complete the required fields."));
 				err.nozom_application_error = true;
 				err.exc_type = "MandatoryError";
+				// Local client validation — must NOT mark backend reachable.
+				err.nozom_local_validation = true;
 				throw err;
 			}
 		}
@@ -1161,11 +1434,34 @@ erpnext.PointOfSale.Controller = class {
 				cstr(r?.message) ||
 				__("Could not submit invoice.");
 			const err = new Error(message);
-			err.nozom_application_error = true;
-			err.exc_type = r?.exc_type || r?.excType || "ValidationError";
+			const status = cint(r?.http_status || r?.status || 0);
+			const exc_type = r?.exc_type || r?.excType || null;
+			// Never fabricate ValidationError / HTTP 417 when evidence is missing.
+			if (exc_type) {
+				err.exc_type = exc_type;
+				err.nozom_application_error = true;
+			} else if (status === 401 || status === 403) {
+				err.exc_type = "PermissionError";
+				err.nozom_application_error = true;
+				err.nozom_auth_error = true;
+			} else if (status > 0 && status !== 502 && status !== 503 && status !== 504 && status !== 408) {
+				err.nozom_application_error = true;
+				err.exc_type = exc_type;
+			} else {
+				err.nozom_unknown_outcome = true;
+			}
 			err._server_messages = r?._server_messages;
 			err.responseJSON = r?.responseJSON || r;
-			err.status = cint(r?.http_status || r?.status || 417);
+			err.status = status;
+			if (r && typeof r === "object") {
+				err.nozom_transport_evidence = {
+					status,
+					exc_type,
+					exc: r.exc || null,
+					_server_messages: r._server_messages || null,
+					message: cstr(r.message || message),
+				};
+			}
 			reject(err);
 		};
 
@@ -1173,6 +1469,42 @@ erpnext.PointOfSale.Controller = class {
 			const doc = r?.docs?.[0] || frm.doc;
 			return cint(doc?.docstatus) === 1 || cint(frm.doc?.docstatus) === 1;
 		};
+
+		// Final financial boundary + durable dispatch marker BEFORE any committing request.
+		try {
+			nozom_pos.offline.totals?.prepare_for_online_save?.(frm);
+		} catch (prep_err) {
+			prep_err.nozom_application_error = true;
+			prep_err.nozom_local_validation = true;
+			throw prep_err;
+		}
+
+		const local_uuid = cstr(frm.doc._nozom_local_uuid || frm.doc.nozom_local_uuid || "").trim();
+		const identity = nozom_pos.offline?.checkout_identity;
+		if (!local_uuid || !identity?.mark_dispatched) {
+			const err = new Error(__("Checkout identity is required before submit."));
+			err.nozom_application_error = true;
+			err.nozom_local_validation = true;
+			throw err;
+		}
+		// Stage 58 — await durable DISPATCHED_UNKNOWN before the request leaves.
+		await identity.mark_dispatched(local_uuid, {
+			at: new Date().toISOString(),
+			path: "frm.save",
+			cart_revision: cint(frm.doc._nozom_cart_revision) || 0,
+		});
+		if (identity.snapshot_unchanged) {
+			const record = await identity.load(local_uuid);
+			if (record && !identity.snapshot_unchanged(record, frm.doc)) {
+				const err = new Error(
+					__("Checkout snapshot changed after prepare. Confirm payment again.")
+				);
+				err.nozom_application_error = true;
+				err.nozom_local_validation = true;
+				throw err;
+			}
+		}
+		frm.doc._nozom_commit_dispatched = true;
 
 		return new Promise((resolve, reject) => {
 			let settled = false;
@@ -1185,18 +1517,21 @@ erpnext.PointOfSale.Controller = class {
 			frm.save(
 				"Submit",
 				settle((r) => {
-					// Success: no exception. `_server_messages` may contain "Submitted".
+					// Success callback from frm.save is a real server round-trip.
+					// Do not treat a pre-dispatch local docstatus alone as success.
 					if (r && r.exc && !is_submitted_doc(r)) {
 						app_reject(reject, r);
 						return;
 					}
-					if (is_submitted_doc(r) || !(r && r.exc)) {
+					if (is_submitted_doc(r) || (r && !r.exc)) {
 						frm.script_manager
 							.trigger("on_submit")
 							.then(() => resolve(frm))
 							.catch((err) => {
-								// Doc already submitted — treat as success even if on_submit hooks fail.
-								if (is_submitted_doc(r)) {
+								if (is_submitted_doc(r) || cint(frm.doc?.docstatus) === 1) {
+									const soft = err || new Error(__("Post-submit UI refresh failed."));
+									soft.nozom_post_submit_ui_failure = true;
+									soft.nozom_confirmed_server = true;
 									resolve(frm);
 									return;
 								}
@@ -1210,16 +1545,50 @@ erpnext.PointOfSale.Controller = class {
 				}),
 				null,
 				settle((r) => {
-					// on_error from frm.save is often called with no args; then callback(r) also runs.
-					// If the invoice is already submitted, recover as success.
-					if (is_submitted_doc(r)) {
+					if (is_submitted_doc(r) && r?.docs) {
 						resolve(frm);
+						return;
+					}
+					// Preserve evidence — never invent ValidationError / HTTP 417.
+					if (!r || (typeof r === "object" && !r.exc && !r.exc_type && !r.status && !r.message)) {
+						const err = new Error(__("Could not submit invoice."));
+						err.nozom_unknown_outcome = true;
+						err.nozom_transport_evidence = { empty_on_error: true, raw: r || null };
+						reject(err);
 						return;
 					}
 					app_reject(reject, r || {});
 				})
 			);
 		});
+	}
+
+	schedule_volatile_refresh_after_invoice(payload = {}) {
+		const sync = window.nozom_pos?.offline?.volatile_sync;
+		if (!sync?.refresh_after_invoice) return;
+		const invoice_name = payload.name || this.frm?.doc?.name;
+		const doctype = this.frm?.doc?.doctype || "POS Invoice";
+		// Fire-and-forget — never block checkout success or resubmit on refresh failure.
+		Promise.resolve(
+			sync.refresh_after_invoice({
+				controller: this,
+				invoice_name,
+				doctype,
+				local_invoice_id: payload.local_uuid || payload.local_receipt_no || null,
+			})
+		).catch((e) => console.warn("NOZOM POS volatile refresh:", e));
+	}
+
+	schedule_offline_volatile_pending(tx) {
+		const sync = window.nozom_pos?.offline?.volatile_sync;
+		if (!sync?.record_offline_sale || !tx) return;
+		Promise.resolve(
+			sync.record_offline_sale({
+				controller: this,
+				local_invoice_id: tx.local_uuid || tx.id || tx.local_receipt_no,
+				doc: this.frm?.doc || tx,
+			})
+		).catch((e) => console.warn("NOZOM POS offline volatile pending:", e));
 	}
 
 	build_checkout_success_payload(submitted, extras = {}) {
@@ -1236,7 +1605,7 @@ erpnext.PointOfSale.Controller = class {
 		const print_format = this.frm?.pos_print_format || this.settings?.print_format;
 		const kitchen_format = this.settings?.print_format_2;
 
-		return {
+		const payload = {
 			offline: false,
 			doctype: doc.doctype,
 			name: doc.name,
@@ -1262,7 +1631,10 @@ erpnext.PointOfSale.Controller = class {
 			kitchen_format,
 			letter_head: doc.letter_head || extras.letter_head || "",
 			language: doc.language || extras.language || frappe.boot.lang,
+			...extras,
 		};
+		this.schedule_volatile_refresh_after_invoice(payload);
+		return payload;
 	}
 
 	is_update_after_submit_error(err) {
@@ -1300,67 +1672,71 @@ erpnext.PointOfSale.Controller = class {
 		const network = window.nozom_pos?.offline?.network;
 		const queue = window.nozom_pos?.offline?.tx_queue;
 		const request = window.nozom_pos?.offline?.request;
-		const browser_online = typeof navigator === "undefined" ? true : Boolean(navigator.onLine);
+		const identity_api = window.nozom_pos?.offline?.checkout_identity;
 
-		if (network?.ensure_fresh) {
-			await network.ensure_fresh();
+		// Prevent concurrent checkout attempts (double-click / popup + controller).
+		if (this._nozom_checkout_inflight) {
+			const err = new Error(__("Checkout is already in progress."));
+			err.nozom_application_error = true;
+			err.nozom_local_validation = true;
+			throw err;
 		}
+		this._nozom_checkout_inflight = true;
 
-		// Sticky false-offline: if the browser is online, always attempt the
-		// server submit first. Do NOT LOC-queue from a stale OFFLINE_BACKEND flag.
-		let online = !network || network.is_online();
-		if (!online && browser_online) {
-			online = true;
-		}
-
-		const print_format = this.frm.pos_print_format || this.settings?.print_format;
-		const kitchen_format = this.settings?.print_format_2;
-		const letter_head = doc.letter_head;
-		const language = doc.language || frappe.boot.lang;
-		const total = erpnext.PointOfSale.get_invoice_total
-			? erpnext.PointOfSale.get_invoice_total(doc)
-			: flt(doc.rounded_total) || flt(doc.grand_total);
-		const tendered = flt(doc.paid_amount);
-		const change = flt(doc.change_amount);
-
-		if (!online) {
-			if (!queue) {
-				const err = new Error(__("Offline queue is unavailable."));
-				console.error("NOZOM POS offline queue missing");
-				throw err;
+		try {
+			if (network?.ensure_fresh) {
+				await network.ensure_fresh();
 			}
 
-			const check = queue.can_queue_sale(doc, this.settings);
-			if (!check.ok) {
-				console.error("NOZOM POS can_queue_sale failed", check, {
-					paid_amount: doc.paid_amount,
-					outstanding: doc.outstanding_amount,
-					grand_total: doc.grand_total,
-					payments: doc.payments,
-				});
-				const err = new Error(check.reason);
-				err.nozom_reason = check.reason;
-				err.nozom_application_error = true;
-				throw err;
-			}
+			// Stage 55 Finding E: never force online from navigator.onLine alone.
+			// Connectivity chooses the persistence path only.
+			const online = !network || network.is_online();
 
-			if (from_popup) {
-				const tx = await queue.enqueue(this.frm, this.get_cart_persist_ctx());
+			const letter_head = doc.letter_head;
+			const language = doc.language || frappe.boot.lang;
+			const total = erpnext.PointOfSale.get_invoice_total
+				? erpnext.PointOfSale.get_invoice_total(doc)
+				: flt(doc.rounded_total) || flt(doc.grand_total);
+
+			// Reconcile any unresolved identity before retry / new commit.
+			await this.recover_unresolved_checkouts({ reason: "before_checkout" });
+
+			// Durable identity BEFORE first committing request (online or offline).
+			nozom_pos.offline.totals?.prepare_for_online_save?.(this.frm);
+			const checkout_identity = await this.ensure_checkout_identity();
+			const persist_ctx = {
+				...this.get_cart_persist_ctx(),
+				local_uuid: checkout_identity?.local_uuid || this.get_cart_persist_ctx().local_uuid,
+				idempotency_key:
+					checkout_identity?.idempotency_key || this.get_cart_persist_ctx().idempotency_key,
+			};
+
+			const build_offline_success = async () => {
+				// Stage 35 — validate available stock (incl. pending) before queueing.
+				await this.validate_offline_cart_stock();
+				const tx = await queue.enqueue(this.frm, persist_ctx);
+				if (checkout_identity?.local_uuid) {
+					await identity_api?.mark_confirmed_offline?.(checkout_identity.local_uuid, {
+						local_receipt_no: tx.local_receipt_no,
+						tx_id: tx.id,
+					});
+				}
+				this.schedule_offline_volatile_pending(tx);
 				await this.clear_local_cart();
 				if (nozom_pos.offline.sync_worker) {
 					await nozom_pos.offline.sync_worker.refresh_ui();
 				}
-				const outstanding = flt(tx.outstanding_amount);
 				return {
 					offline: true,
 					local_receipt_no: tx.local_receipt_no,
 					name: tx.local_receipt_no,
 					local_uuid: tx.local_uuid || tx.id,
+					idempotency_key: tx.idempotency_key || persist_ctx.idempotency_key,
 					tx,
 					total,
 					tendered: flt(tx.paid_amount),
 					paid_amount: flt(tx.paid_amount),
-					outstanding_amount: outstanding,
+					outstanding_amount: flt(tx.outstanding_amount),
 					change: flt(tx.change_amount),
 					payment_status: tx.payment_status || queue.payment_label(tx),
 					currency: doc.currency,
@@ -1384,196 +1760,343 @@ erpnext.PointOfSale.Controller = class {
 					letter_head,
 					language,
 				};
-			}
+			};
 
-			await this.queue_offline_sale();
-			return { offline: true };
-		}
-
-		try {
-			// Already submitted — never save/update again (prevents Cannot Update After Submit).
-			if (cint(this.frm.doc.docstatus) === 1) {
-				await this.clear_local_cart();
-				network?.mark_reachable?.({ reason: "already_submitted" });
-				if (from_popup) {
-					return this.build_checkout_success_payload(this.frm.doc, {
-						letter_head,
-						language,
-					});
+			if (!online) {
+				if (!queue) {
+					const err = new Error(__("Offline queue is unavailable."));
+					console.error("NOZOM POS offline queue missing");
+					throw err;
 				}
-				this.toggle_components(false);
-				this.toggle_submitted_invoice_summary(true);
-				return { doc: this.frm.doc };
+
+				const check = queue.can_queue_sale(doc, this.settings);
+				if (!check.ok) {
+					console.error("NOZOM POS can_queue_sale failed", check, {
+						paid_amount: doc.paid_amount,
+						outstanding: doc.outstanding_amount,
+						grand_total: doc.grand_total,
+						payments: doc.payments,
+					});
+					const err = new Error(check.reason);
+					err.nozom_reason = check.reason;
+					err.nozom_application_error = true;
+					err.nozom_local_validation = true;
+					throw err;
+				}
+
+				if (from_popup) {
+					return await build_offline_success();
+				}
+
+				await this.queue_offline_sale();
+				if (checkout_identity?.local_uuid) {
+					await identity_api?.mark_confirmed_offline?.(checkout_identity.local_uuid, {});
+				}
+				return { offline: true };
 			}
 
-			// Direct submit — no second confirmation dialog.
-			// Do NOT race with_timeout here: a hung Promise after a real ValidationError
-			// was previously misclassified as offline and created a LOC sale.
-			const submit_promise = from_popup
-				? this.submit_invoice_without_confirm()
-				: this.frm.savesubmit();
-			const r = await submit_promise;
-			await this.clear_local_cart();
-			network?.mark_reachable?.({ reason: "submit_ok" });
-
-			const submitted = r?.doc || this.frm.doc;
-			if (from_popup) {
-				return this.build_checkout_success_payload(submitted, { letter_head, language });
-			}
-
-			this.toggle_components(false);
-			this.toggle_submitted_invoice_summary(true);
-			return r;
-		} catch (e) {
-			console.error("NOZOM POS online submit failed:", e);
-
-			// First click may have submitted successfully while the Promise rejected
-			// (e.g. mistaking Frappe's "Submitted" _server_messages for an error).
-			// Second click hits UpdateAfterSubmit — recover as SUCCESS, never re-save.
-			const msg_l = cstr(e?.message || e?.nozom_reason || "").trim().toLowerCase();
-			const maybe_already_submitted =
-				cint(this.frm?.doc?.docstatus) === 1 ||
-				this.is_update_after_submit_error(e) ||
-				msg_l === "submitted" ||
-				msg_l === "submitted.";
-			if (maybe_already_submitted) {
-				const recovered = await this.recover_if_already_submitted({ letter_head, language });
-				if (recovered) {
+			try {
+				// Already submitted — never save/update again (prevents Cannot Update After Submit).
+				if (cint(this.frm.doc.docstatus) === 1) {
 					await this.clear_local_cart();
-					network?.mark_reachable?.({ reason: "submit_recovered" });
-					if (from_popup) return recovered;
+					network?.mark_reachable?.({ reason: "already_submitted" });
+					if (checkout_identity?.local_uuid) {
+						await identity_api?.mark_confirmed_server?.(checkout_identity.local_uuid, {
+							doctype: this.frm.doc.doctype,
+							name: this.frm.doc.name,
+						});
+					}
+					if (from_popup) {
+						return this.build_checkout_success_payload(this.frm.doc, {
+							letter_head,
+							language,
+						});
+					}
 					this.toggle_components(false);
 					this.toggle_submitted_invoice_summary(true);
 					return { doc: this.frm.doc };
 				}
-			}
 
-			const is_app =
-				e?.nozom_application_error === true || request?.is_application_error?.(e) === true;
-			const is_network =
-				!is_app &&
-				request?.is_network_failure?.(e) === true &&
-				!request?.has_server_response?.(e);
+				nozom_pos.offline.totals?.prepare_for_online_save?.(this.frm);
 
-			const show_app_error = () => {
-				network?.mark_reachable?.({ reason: "submit_app_error" });
-				const message =
-					request?.extract_frappe_error?.(e) ||
-					e?.nozom_reason ||
-					e?.message ||
-					__("Could not submit invoice.");
+				let r;
 				if (from_popup) {
-					const err = e instanceof Error ? e : new Error(message);
-					err.nozom_application_error = true;
-					err.message = message;
-					throw err;
-				}
-				(nozom_pos.notify || frappe.show_alert)({
-					indicator: "red",
-					message,
-				});
-				frappe.utils.play_sound("error");
-				return null;
-			};
-
-			// Backend answered (ValidationError / Mandatory / HTTP Frappe JSON) —
-			// stay Online, never enqueue LOC.
-			if (is_app || request?.has_server_response?.(e)) {
-				return show_app_error();
-			}
-
-			if (!is_network) {
-				return show_app_error();
-			}
-
-			// Genuine transport failure only.
-			request?.mark_if_unreachable?.(e);
-
-			const still_browser_online =
-				typeof navigator === "undefined" ? true : Boolean(navigator.onLine);
-
-			// LOC-queue only for real unreachable conditions.
-			// Do NOT treat Promise timeout (nozom_timeout) as status 0 — that was the
-			// false-offline path after a backend ValidationError hung the save Promise.
-			const status = request?.http_status?.(e) || 0;
-			const is_timeout = e?.nozom_timeout === true;
-			const allow_offline_queue =
-				!still_browser_online ||
-				status === 502 ||
-				status === 503 ||
-				status === 504 ||
-				(status === 0 && !is_timeout);
-
-			if (allow_offline_queue && queue) {
-				const check = queue.can_queue_sale(doc, this.settings);
-				if (check.ok) {
-					if (from_popup) {
-						const tx = await queue.enqueue(this.frm, this.get_cart_persist_ctx());
-						await this.clear_local_cart();
-						if (nozom_pos.offline.sync_worker) {
-							await nozom_pos.offline.sync_worker.refresh_ui();
-						}
-						return {
-							offline: true,
-							local_receipt_no: tx.local_receipt_no,
-							name: tx.local_receipt_no,
-							local_uuid: tx.local_uuid || tx.id,
-							tx,
-							total,
-							tendered: flt(tx.paid_amount),
-							paid_amount: flt(tx.paid_amount),
-							outstanding_amount: flt(tx.outstanding_amount),
-							change: flt(tx.change_amount),
-							payment_status: tx.payment_status || queue.payment_label(tx),
-							currency: doc.currency,
-							nozom_order_number: doc.nozom_order_number || "",
-							customer: tx.customer || doc.customer,
-							customer_name: tx.customer_name || doc.customer_name,
-							contact_mobile: tx.contact_mobile || doc.contact_mobile || "",
-							address_display: tx.address_display || doc.address_display || "",
-							shipping_address: tx.shipping_address || doc.shipping_address || "",
-							nozom_address_title_snapshot:
-								tx.nozom_address_title_snapshot || doc.nozom_address_title_snapshot || "",
-							nozom_customer_phone_snapshot:
-								tx.nozom_customer_phone_snapshot || doc.nozom_customer_phone_snapshot || "",
-							nozom_delivery_location_link_snapshot:
-								tx.nozom_delivery_location_link_snapshot ||
-								doc.nozom_delivery_location_link_snapshot ||
-								"",
-							has_kitchen: true,
-							print_format: null,
-							kitchen_format: null,
-							letter_head,
-							language,
-						};
+					r = await this.submit_invoice_without_confirm();
+				} else {
+					// Stage 58 — durable dispatch before frm.savesubmit as well.
+					const uuid = cstr(
+						checkout_identity?.local_uuid ||
+							this.frm.doc._nozom_local_uuid ||
+							this.frm.doc.nozom_local_uuid ||
+							""
+					).trim();
+					if (!uuid || !identity_api?.mark_dispatched) {
+						const err = new Error(__("Checkout identity is required before submit."));
+						err.nozom_application_error = true;
+						err.nozom_local_validation = true;
+						throw err;
 					}
-					await this.queue_offline_sale();
-					return { offline: true };
+					await identity_api.mark_dispatched(uuid, {
+						at: new Date().toISOString(),
+						path: "frm.savesubmit",
+					});
+					this.frm.doc._nozom_commit_dispatched = true;
+					r = await this.frm.savesubmit();
 				}
-				console.error("NOZOM POS fallback queue rejected", check);
-				if (from_popup) {
-					const err = new Error(check.reason || e.message);
-					err.nozom_reason = check.reason || e.message;
-					err.nozom_application_error = true;
-					throw err;
+				await this.clear_local_cart();
+				network?.mark_reachable?.({ reason: "submit_ok" });
+				if (checkout_identity?.local_uuid) {
+					await identity_api?.mark_confirmed_server?.(checkout_identity.local_uuid, {
+						doctype: this.frm.doc.doctype,
+						name: this.frm.doc.name,
+					});
 				}
-			}
 
-			// Transport timeout while browser is online — show error, stay Online, no LOC.
-			network?.mark_reachable?.({ reason: "submit_timeout_no_queue" });
-			const message =
-				request?.extract_frappe_error?.(e) ||
-				e?.message ||
-				__("Could not submit invoice. Please try again.");
-			if (from_popup) {
-				const err = e instanceof Error ? e : new Error(message);
-				err.nozom_application_error = true;
-				err.message = message;
-				throw err;
+				const submitted = r?.doc || this.frm.doc;
+				if (from_popup) {
+					return this.build_checkout_success_payload(submitted, { letter_head, language });
+				}
+
+				this.toggle_components(false);
+				this.toggle_submitted_invoice_summary(true);
+				return r;
+			} catch (e) {
+				console.error("NOZOM POS online submit failed:", e);
+
+				const msg_l = cstr(e?.message || e?.nozom_reason || "").trim().toLowerCase();
+				const maybe_already_submitted =
+					cint(this.frm?.doc?.docstatus) === 1 ||
+					e?.nozom_confirmed_server === true ||
+					this.is_update_after_submit_error(e) ||
+					msg_l === "submitted" ||
+					msg_l === "submitted.";
+				if (maybe_already_submitted) {
+					const recovered = await this.recover_if_already_submitted({ letter_head, language });
+					if (recovered || cint(this.frm?.doc?.docstatus) === 1) {
+						await this.clear_local_cart();
+						network?.mark_reachable?.({ reason: "submit_recovered" });
+						if (checkout_identity?.local_uuid) {
+							await identity_api?.mark_confirmed_server?.(checkout_identity.local_uuid, {
+								doctype: this.frm.doc.doctype,
+								name: this.frm.doc.name,
+							});
+						}
+						if (from_popup) {
+							return (
+								recovered ||
+								this.build_checkout_success_payload(this.frm.doc, {
+									letter_head,
+									language,
+								})
+							);
+						}
+						this.toggle_components(false);
+						this.toggle_submitted_invoice_summary(true);
+						return { doc: this.frm.doc };
+					}
+				}
+
+				const dispatched = Boolean(this.frm?.doc?._nozom_commit_dispatched);
+				const status = request?.http_status?.(e) || cint(e?.status) || 0;
+				const is_timeout = e?.nozom_timeout === true;
+				const is_local = e?.nozom_local_validation === true;
+				const is_auth = e?.nozom_auth_error === true || status === 401 || status === 403;
+				const is_gateway =
+					status === 502 || status === 503 || status === 504 || status === 408;
+				const is_uncertain_500 =
+					status === 500 &&
+					!cstr(e?.exc_type || e?.excType || "") &&
+					!e?._server_messages &&
+					!e?.responseJSON?._server_messages;
+				const is_dup = /DuplicateEntryError|NOZOM_CHECKOUT_IDENTITY_EXISTS/i.test(
+					cstr(e?.exc_type || e?.title || e?.message || "")
+				);
+
+				// DuplicateEntry → reconcile; never blind retry.
+				if (is_dup) {
+					const reconciled = await this.reconcile_duplicate_identity_error(e);
+					if (reconciled?.ok && reconciled.status === "CONFIRMED_SERVER") {
+						await this.clear_local_cart();
+						network?.mark_reachable?.({ reason: "submit_dup_reconciled" });
+						if (from_popup) {
+							return this.build_checkout_success_payload(
+								{
+									...this.frm.doc,
+									name: reconciled.name,
+									doctype: reconciled.doctype,
+									docstatus: 1,
+								},
+								{ letter_head, language }
+							);
+						}
+						this.toggle_components(false);
+						this.toggle_submitted_invoice_summary(true);
+						return { doc: this.frm.doc };
+					}
+					const err = new Error(
+						reconciled?.message ||
+							__(
+								"Checkout identity conflict could not be reconciled. Do not charge again."
+							)
+					);
+					err.nozom_application_error = true;
+					err.nozom_unknown_outcome = true;
+					err.nozom_checkout_attempt = checkout_identity;
+					if (from_popup) throw err;
+					(nozom_pos.notify || frappe.show_alert)({ indicator: "orange", message: err.message });
+					return null;
+				}
+
+				const is_app =
+					!is_local &&
+					!is_gateway &&
+					!is_uncertain_500 &&
+					!is_timeout &&
+					!e?.nozom_unknown_outcome &&
+					(e?.nozom_application_error === true ||
+						request?.is_application_error?.(e) === true);
+				const has_authoritative_app_response =
+					is_app &&
+					request?.has_server_response?.(e) === true &&
+					!is_gateway &&
+					!is_uncertain_500;
+
+				const show_app_error = () => {
+					if (is_local) {
+						network?.mark_reachable?.({ reason: "local_validation", local_only: true });
+					} else if (is_auth) {
+						// Auth failure is not ordinary offline availability.
+						network?.mark_reachable?.({ reason: "auth_error", local_only: true });
+					} else {
+						network?.mark_reachable?.({ reason: "submit_app_error" });
+					}
+					// Stage 70: pre-dispatch MandatoryError / model-integrity failure
+					// must stay PREPARED so an unchanged sale can retry after repair.
+					// Do not mark_rejected (that blocks same-fingerprint retry) and
+					// never mint a new identity by swallowing a failed transition.
+					const is_pre_dispatch_mandatory =
+						is_local &&
+						!dispatched &&
+						(e?.exc_type === "MandatoryError" ||
+							e?.nozom_model_integrity_error === true);
+					if (
+						checkout_identity?.local_uuid &&
+						(is_app || is_local) &&
+						!dispatched &&
+						!is_pre_dispatch_mandatory
+					) {
+						identity_api
+							?.mark_rejected?.(checkout_identity.local_uuid, e?.nozom_transport_evidence || {
+								message: cstr(e?.message || ""),
+								local: is_local,
+								exc_type: e?.exc_type || null,
+							})
+							.catch(() => {});
+					}
+					const message =
+						request?.extract_frappe_error?.(e) ||
+						e?.nozom_reason ||
+						e?.message ||
+						__("Could not submit invoice.");
+					if (from_popup) {
+						const err = e instanceof Error ? e : new Error(message);
+						err.nozom_application_error = true;
+						err.message = message;
+						throw err;
+					}
+					(nozom_pos.notify || frappe.show_alert)({ indicator: "red", message });
+					frappe.utils.play_sound("error");
+					return null;
+				};
+
+				const fail_unknown = async (evidence) => {
+					if (checkout_identity?.local_uuid) {
+						await identity_api?.mark_unknown?.(checkout_identity.local_uuid, evidence);
+					}
+					const err = new Error(
+						__(
+							"Payment outcome could not be confirmed. The sale was preserved for verification — do not charge again."
+						)
+					);
+					err.nozom_unknown_outcome = true;
+					err.nozom_application_error = true;
+					err.nozom_checkout_attempt = checkout_identity;
+					err.nozom_transport_evidence = evidence;
+					if (from_popup) throw err;
+					(nozom_pos.notify || frappe.show_alert)({
+						indicator: "orange",
+						message: err.message,
+					});
+					frappe.utils.play_sound("error");
+					return null;
+				};
+
+				// Branch order (Stage 58):
+				// 1) already handled: recovered submit / duplicate reconcile
+				// 2) local validation
+				// 3) authoritative app rejection (not gateway / uncertain 500)
+				// 4) auth (not network)
+				// 5) unknown after possible dispatch
+				// 6) Case A never dispatched → offline
+				if (is_local) {
+					return show_app_error();
+				}
+				if (is_auth) {
+					return show_app_error();
+				}
+				if (has_authoritative_app_response) {
+					return show_app_error();
+				}
+
+				const still_browser_online =
+					typeof navigator === "undefined" ? true : Boolean(navigator.onLine);
+				const is_network = request?.is_network_failure?.(e) === true;
+
+				if (
+					dispatched ||
+					e?.nozom_unknown_outcome ||
+					is_timeout ||
+					is_gateway ||
+					is_uncertain_500 ||
+					(is_network && status === 0)
+				) {
+					if (is_network || is_gateway || is_timeout || status === 0) {
+						request?.mark_if_unreachable?.(e);
+					}
+					return await fail_unknown({
+						status,
+						is_timeout,
+						is_gateway,
+						is_uncertain_500,
+						message: cstr(e?.message || ""),
+						evidence: e?.nozom_transport_evidence || null,
+					});
+				}
+
+				// Case A — never dispatched.
+				const case_a_never_dispatched =
+					!dispatched && (!still_browser_online || (status === 0 && !is_timeout));
+				if (case_a_never_dispatched && queue) {
+					request?.mark_if_unreachable?.(e);
+					const check = queue.can_queue_sale(doc, this.settings);
+					if (check.ok) {
+						if (from_popup) return await build_offline_success();
+						await this.queue_offline_sale();
+						return { offline: true };
+					}
+					console.error("NOZOM POS fallback queue rejected", check);
+					if (from_popup) {
+						const err = new Error(check.reason || e.message);
+						err.nozom_reason = check.reason || e.message;
+						err.nozom_application_error = true;
+						throw err;
+					}
+				}
+
+				return show_app_error();
 			}
-			(nozom_pos.notify || frappe.show_alert)({ indicator: "red", message });
-			frappe.utils.play_sound("error");
-			return null;
+		} finally {
+			this._nozom_checkout_inflight = false;
 		}
 	}
 
@@ -1582,6 +2105,7 @@ erpnext.PointOfSale.Controller = class {
 		frappe.dom.freeze(__("Saving offline sale..."));
 		try {
 			const tx = await queue.enqueue(this.frm, this.get_cart_persist_ctx());
+			this.schedule_offline_volatile_pending(tx);
 			await this.clear_local_cart();
 
 			const local_doc = queue.to_summary_doc(tx);
@@ -1619,6 +2143,8 @@ erpnext.PointOfSale.Controller = class {
 			wrapper: this.$components_wrapper,
 			events: {
 				get_pos_profile: () => this.pos_profile,
+				get_pos_opening: () => this.pos_opening,
+				get_pos_opening_time: () => this.pos_opening_time,
 				open_invoice_data: (doctype, name) => this.open_recent_invoice(doctype, name),
 				reset_summary: () => this.order_summary.toggle_summary_placeholder(true),
 			},
@@ -2115,29 +2641,71 @@ erpnext.PointOfSale.Controller = class {
 				if (
 					["qty", "conversion_factor"].includes(field) &&
 					value > 0 &&
-					!this.allow_negative_stock &&
-					!offline
+					!this.allow_negative_stock
 				) {
-					try {
-						const qty_needed =
-							field === "qty" ? value * item_row.conversion_factor : item_row.qty * value;
-						await request.with_timeout(
-							this.check_stock_availability(item_row, qty_needed, this.frm.doc.set_warehouse),
-							SERVER_OP_MS,
-							"stock"
+					const qty_needed =
+						field === "qty" ? value * item_row.conversion_factor : item_row.qty * value;
+					if (offline) {
+						await this.check_local_stock_availability(
+							item_row,
+							qty_needed,
+							this.frm.doc.set_warehouse
 						);
-					} catch (e) {
-						if (request.is_network_failure(e)) {
-							request.mark_if_unreachable(e);
-							offline = true;
-						} else {
-							throw e;
+					} else {
+						try {
+							await request.with_timeout(
+								this.check_stock_availability(
+									item_row,
+									qty_needed,
+									this.frm.doc.set_warehouse
+								),
+								SERVER_OP_MS,
+								"stock"
+							);
+						} catch (e) {
+							if (request.is_network_failure(e)) {
+								request.mark_if_unreachable(e);
+								offline = true;
+								await this.check_local_stock_availability(
+									item_row,
+									qty_needed,
+									this.frm.doc.set_warehouse
+								);
+							} else {
+								throw e;
+							}
 						}
 					}
 				}
 
 				if (this.is_current_item_being_edited(item_row) || from_selector) {
-					if (offline) {
+					const local = window.nozom_pos?.offline?.local_pricing;
+					const local_decision =
+						!offline &&
+						["qty", "uom"].includes(field) &&
+						local?.evaluate?.({
+							item: { ...item, item_code: item_row.item_code, uom: field === "uom" ? value : item_row.uom },
+							frm: this.frm,
+							settings: this.settings,
+							field,
+						});
+					if (local_decision?.ok && field === "qty") {
+						local.apply_local_qty(item_row, value);
+						if (nozom_pos.offline.totals?.recalculate) {
+							nozom_pos.offline.totals.recalculate(this.frm);
+						} else {
+							this.frm.cscript?.calculate_taxes_and_totals?.();
+						}
+						this.frm.refresh_field("items");
+					} else if (local_decision?.ok && field === "uom") {
+						local.apply_local_uom(item_row, local_decision);
+						if (nozom_pos.offline.totals?.recalculate) {
+							nozom_pos.offline.totals.recalculate(this.frm);
+						} else {
+							this.frm.cscript?.calculate_taxes_and_totals?.();
+						}
+						this.frm.refresh_field("items");
+					} else if (offline) {
 						await this.apply_offline_item_field_update(item_row, field, value, item, from_selector);
 					} else {
 						try {
@@ -2181,16 +2749,44 @@ erpnext.PointOfSale.Controller = class {
 			} else {
 				if (!this.frm.doc.customer) return this.raise_customer_selection_alert();
 
-				const { item_code, batch_no, serial_no, rate, uom, stock_uom } = item;
+				const { item_code, batch_no, serial_no, uom, stock_uom } = item;
+				let rate = item.rate;
 
 				if (!item_code) return;
+
+				const local = window.nozom_pos?.offline?.local_pricing;
+				const local_decision = local?.evaluate?.({
+					item,
+					frm: this.frm,
+					settings: this.settings,
+					field,
+				});
+
+				if (local_decision?.reject) {
+					(nozom_pos.notify || frappe.show_alert)({
+						message:
+							local_decision.reason === "conversion_missing"
+								? __("Conversion factor is missing for this UOM.")
+								: __("Price is not set for the item."),
+						indicator: "orange",
+					});
+					frappe.utils.play_sound("error");
+					return;
+				}
+
+				if (local_decision?.ok && rate == null) {
+					rate = local_decision.rate;
+					item.rate = rate;
+					item.uom = item.uom || local_decision.uom;
+				}
 
 				if (offline) {
 					const allowed = await this.assert_offline_item_allowed(item);
 					if (!allowed) return;
 				}
 
-				if (rate == undefined || rate == 0) {
+				// Explicit zero is a valid price; only missing/null/undefined is rejected.
+				if (rate === undefined || rate === null || rate === "") {
 					(nozom_pos.notify || frappe.show_alert)({
 						message: __("Price is not set for the item."),
 						indicator: "orange",
@@ -2236,26 +2832,54 @@ erpnext.PointOfSale.Controller = class {
 
 				item_row = this.frm.add_child("items", new_item);
 
-				if (field === "qty" && value !== 0 && !this.allow_negative_stock && !offline) {
-					try {
-						const qty_needed = value * (item_row.conversion_factor || 1);
-						await request.with_timeout(
-							this.check_stock_availability(item_row, qty_needed, this.frm.doc.set_warehouse),
-							SERVER_OP_MS,
-							"stock"
+				if (field === "qty" && value !== 0 && !this.allow_negative_stock) {
+					const qty_needed = value * (item_row.conversion_factor || 1);
+					if (offline) {
+						await this.check_local_stock_availability(
+							item_row,
+							qty_needed,
+							this.frm.doc.set_warehouse || warehouse
 						);
-					} catch (e) {
-						if (request.is_network_failure(e)) {
-							request.mark_if_unreachable(e);
-							offline = true;
-						} else {
-							throw e;
+					} else {
+						try {
+							await request.with_timeout(
+								this.check_stock_availability(
+									item_row,
+									qty_needed,
+									this.frm.doc.set_warehouse
+								),
+								SERVER_OP_MS,
+								"stock"
+							);
+						} catch (e) {
+							if (request.is_network_failure(e)) {
+								request.mark_if_unreachable(e);
+								offline = true;
+								await this.check_local_stock_availability(
+									item_row,
+									qty_needed,
+									this.frm.doc.set_warehouse || warehouse
+								);
+							} else {
+								throw e;
+							}
 						}
 					}
 				}
 
 				if (offline) {
 					await this.apply_offline_new_item_defaults(item_row, item);
+				} else if (local_decision?.ok) {
+					// Standard fixed-price path: zero static item-detail RPCs.
+					local.apply_local_new_item(item_row, local_decision, {
+						warehouse: warehouse || this.settings?.warehouse,
+					});
+					if (nozom_pos.offline.totals?.recalculate) {
+						nozom_pos.offline.totals.recalculate(this.frm);
+					} else {
+						this.frm.cscript?.calculate_taxes_and_totals?.();
+					}
+					this.frm.refresh_field("items");
 				} else {
 					try {
 						await request.with_timeout(
@@ -2301,6 +2925,43 @@ erpnext.PointOfSale.Controller = class {
 	}
 
 	async assert_offline_item_allowed(item) {
+		const local = window.nozom_pos?.offline?.local_pricing;
+		if (local?.evaluate) {
+			const decision = local.evaluate({
+				item,
+				frm: this.frm,
+				settings: this.settings,
+			});
+			if (decision?.ok) return true;
+			if (decision?.reason === "serial_batch") {
+				(nozom_pos.notify || frappe.show_alert)({
+					message: __("Serial/Batch items require an online connection."),
+					indicator: "orange",
+				});
+				frappe.utils.play_sound("error");
+				return false;
+			}
+			if (decision?.reject) {
+				(nozom_pos.notify || frappe.show_alert)({
+					message:
+						decision.reason === "conversion_missing"
+							? __("Conversion factor is missing for this UOM.")
+							: __("Price is not set for the item."),
+					indicator: "orange",
+				});
+				frappe.utils.play_sound("error");
+				return false;
+			}
+			if (decision?.needs_server) {
+				(nozom_pos.notify || frappe.show_alert)({
+					message: __("This item requires an online connection for pricing."),
+					indicator: "orange",
+				});
+				frappe.utils.play_sound("error");
+				return false;
+			}
+		}
+
 		const cached = await nozom_pos.offline.catalog?.get_cached_item?.({
 			pos_profile: this.pos_profile,
 			price_list: this.frm.doc.selling_price_list || this.settings?.selling_price_list,
@@ -2310,7 +2971,6 @@ erpnext.PointOfSale.Controller = class {
 
 		// ONLY trust has_serial_no / has_batch_no flags — never treat DOM junk
 		// like data-serial-no="null" / "undefined" as proof the item is controlled.
-		// Missing metadata must NOT block ordinary items offline.
 		const has_serial = cint(item.has_serial_no) === 1 || cint(cached?.has_serial_no) === 1;
 		const has_batch = cint(item.has_batch_no) === 1 || cint(cached?.has_batch_no) === 1;
 
@@ -2322,11 +2982,45 @@ erpnext.PointOfSale.Controller = class {
 			frappe.utils.play_sound("error");
 			return false;
 		}
+		if (cached?.conversion_missing || cached?.conversion_factor == null) {
+			(nozom_pos.notify || frappe.show_alert)({
+				message: __("Conversion factor is missing for this UOM."),
+				indicator: "orange",
+			});
+			frappe.utils.play_sound("error");
+			return false;
+		}
+		if (cached?.price_missing || (cached && cached.price_list_rate == null && item.rate == null)) {
+			(nozom_pos.notify || frappe.show_alert)({
+				message: __("Price is not set for the item."),
+				indicator: "orange",
+			});
+			frappe.utils.play_sound("error");
+			return false;
+		}
 		return true;
 	}
 
 	async apply_offline_new_item_defaults(item_row, item) {
 		const warehouse = this.settings?.warehouse || this.frm.doc.set_warehouse;
+		const local = window.nozom_pos?.offline?.local_pricing;
+		const decision = local?.evaluate?.({
+			item: { ...item, item_code: item_row.item_code, uom: item_row.uom },
+			frm: this.frm,
+			settings: this.settings,
+		});
+		if (decision?.ok) {
+			local.apply_local_new_item(item_row, decision, { warehouse });
+			this.frm.doc.set_warehouse = warehouse;
+			if (nozom_pos.offline.totals?.recalculate) {
+				nozom_pos.offline.totals.recalculate(this.frm);
+			} else {
+				this.frm.cscript?.calculate_taxes_and_totals?.();
+			}
+			this.frm.refresh_field("items");
+			return;
+		}
+
 		const cached = await nozom_pos.offline.catalog?.get_cached_item?.({
 			pos_profile: this.pos_profile,
 			price_list: this.frm.doc.selling_price_list || this.settings?.selling_price_list,
@@ -2334,8 +3028,21 @@ erpnext.PointOfSale.Controller = class {
 			uom: item_row.uom,
 		});
 
-		const conversion_factor = flt(cached?.conversion_factor) || 1;
-		const rate = flt(item_row.rate || item.rate || cached?.price_list_rate);
+		if (cached?.conversion_missing || (cached && cached.conversion_factor == null)) {
+			throw new Error(__("Conversion factor is missing for this UOM."));
+		}
+		const conversion_factor = flt(cached?.conversion_factor);
+		if (!conversion_factor) {
+			throw new Error(__("Conversion factor is missing for this UOM."));
+		}
+		if (
+			(item_row.rate === undefined || item_row.rate === null) &&
+			(item.rate === undefined || item.rate === null) &&
+			(cached?.price_missing || cached?.price_list_rate == null)
+		) {
+			throw new Error(__("Price is not set for the item."));
+		}
+		const rate = item_row.rate != null ? flt(item_row.rate) : flt(item.rate != null ? item.rate : cached?.price_list_rate);
 		const qty = flt(item_row.qty) || 1;
 
 		item_row.item_name = cached?.item_name || item_row.item_code;
@@ -2507,6 +3214,92 @@ erpnext.PointOfSale.Controller = class {
 				indicator: "orange",
 			});
 			frappe.utils.play_sound("error");
+		}
+	}
+
+	/**
+	 * Stage 35 — offline local stock gate using volatile available qty
+	 * (incl. reservations + pending offline deductions).
+	 */
+	async check_local_stock_availability(item_row, qty_needed, warehouse) {
+		if (this.allow_negative_stock) return;
+		const stock = window.nozom_pos?.offline?.volatile_stock;
+		if (!stock?.check_local_availability) {
+			frappe.throw({
+				title: __("Not Available"),
+				message: __("Stock data is not ready for offline selling."),
+			});
+		}
+		const wh = warehouse || this.frm?.doc?.set_warehouse || this.settings?.warehouse || "";
+		const is_stock_item =
+			item_row.is_stock_item != null
+				? cint(item_row.is_stock_item)
+				: cint(
+						window.nozom_pos?.offline?.memory_catalog?.get_item?.(item_row.item_code)
+							?.is_stock_item ?? 1
+				  );
+		const result = stock.check_local_availability({
+			item_code: item_row.item_code,
+			stock_qty_needed: qty_needed,
+			warehouse: wh,
+			allow_negative_stock: this.allow_negative_stock,
+			is_stock_item,
+		});
+		if (result.ok) return;
+
+		const bold_item_code = cstr(item_row.item_code || "").bold();
+		const bold_warehouse = cstr(wh || "").bold();
+		if (result.reason === "not_available" || result.reason === "no_stock_data") {
+			if (item_row.doctype && item_row.name) {
+				try {
+					frappe.model.clear_doc(item_row.doctype, item_row.name);
+				} catch (e) {
+					/* ignore */
+				}
+			}
+			frappe.throw({
+				title: __("Not Available"),
+				message:
+					result.message ||
+					__("Item Code: {0} is not available under warehouse {1}.", [
+						bold_item_code,
+						bold_warehouse,
+					]),
+			});
+		}
+		frappe.throw({
+			message:
+				result.message ||
+				__(
+					"Stock quantity not enough for Item Code: {0} under warehouse {1}. Available quantity {2} {3}.",
+					[
+						bold_item_code,
+						bold_warehouse,
+						cstr(result.available).bold(),
+						cstr(item_row.stock_uom || "").bold(),
+					]
+				),
+			indicator: "orange",
+		});
+		frappe.utils.play_sound("error");
+	}
+
+	async validate_offline_cart_stock() {
+		if (this.allow_negative_stock) return;
+		const items = this.frm?.doc?.items || [];
+		const default_wh = this.frm?.doc?.set_warehouse || this.settings?.warehouse || "";
+		for (const row of items) {
+			if (!row?.item_code || !(flt(row.qty) > 0)) continue;
+			const stock_qty = flt(row.stock_qty);
+			const needed =
+				stock_qty > 0
+					? stock_qty
+					: flt(row.qty) * (flt(row.conversion_factor) > 0 ? flt(row.conversion_factor) : 1);
+			await this.check_local_stock_availability(
+				row,
+				needed,
+				row.warehouse || default_wh
+			);
 		}
 	}
 

@@ -1,0 +1,169 @@
+{
+  "doctype": "DocType",
+  "name": "NOZOM POS Collection",
+  "module": "NOZOM POS",
+  "custom": 0,
+  "is_submittable": 0,
+  "track_changes": 1,
+  "allow_rename": 0,
+  "quick_entry": 0,
+  "engine": "InnoDB",
+  "autoname": "hash",
+  "title_field": "source_pos_invoice",
+  "field_order": [
+    "request_id",
+    "status",
+    "source_pos_invoice",
+    "consolidated_sales_invoice",
+    "collecting_pos_opening_entry",
+    "collecting_pos_closing_entry",
+    "collecting_cashier",
+    "original_pos_opening_entry",
+    "company",
+    "customer",
+    "payment_entry",
+    "mode_of_payment",
+    "amount",
+    "currency",
+    "collection_datetime",
+    "reversed_by",
+    "notes"
+  ],
+  "fields": [
+    {
+      "fieldname": "request_id",
+      "fieldtype": "Data",
+      "label": "Idempotency Request ID",
+      "reqd": 1,
+      "unique": 1,
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "status",
+      "fieldtype": "Select",
+      "label": "Collection Status",
+      "options": "Pending\nPosted\nReversed",
+      "reqd": 1,
+      "read_only": 1,
+      "default": "Pending",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "source_pos_invoice",
+      "fieldtype": "Link",
+      "options": "POS Invoice",
+      "label": "Source POS Invoice",
+      "reqd": 1,
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "consolidated_sales_invoice",
+      "fieldtype": "Link",
+      "options": "Sales Invoice",
+      "label": "Consolidated Sales Invoice",
+      "reqd": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "collecting_pos_opening_entry",
+      "fieldtype": "Link",
+      "options": "POS Opening Entry",
+      "label": "Collecting POS Opening Entry",
+      "reqd": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "collecting_pos_closing_entry",
+      "fieldtype": "Link",
+      "options": "POS Closing Entry",
+      "label": "Collecting POS Closing Entry",
+      "read_only": 1
+    },
+    {
+      "fieldname": "collecting_cashier",
+      "fieldtype": "Link",
+      "options": "User",
+      "label": "Collecting Cashier",
+      "reqd": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "original_pos_opening_entry",
+      "fieldtype": "Link",
+      "options": "POS Opening Entry",
+      "label": "Original POS Opening Entry",
+      "read_only": 1
+    },
+    {
+      "fieldname": "company",
+      "fieldtype": "Link",
+      "options": "Company",
+      "label": "Company",
+      "reqd": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "customer",
+      "fieldtype": "Link",
+      "options": "Customer",
+      "label": "Customer",
+      "reqd": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "payment_entry",
+      "fieldtype": "Link",
+      "options": "Payment Entry",
+      "label": "Payment Entry",
+      "unique": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "mode_of_payment",
+      "fieldtype": "Link",
+      "options": "Mode of Payment",
+      "label": "Mode of Payment",
+      "reqd": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "amount",
+      "fieldtype": "Currency",
+      "label": "Amount",
+      "reqd": 1,
+      "read_only": 1,
+      "options": "currency"
+    },
+    {
+      "fieldname": "currency",
+      "fieldtype": "Link",
+      "options": "Currency",
+      "label": "Currency",
+      "reqd": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "collection_datetime",
+      "fieldtype": "Datetime",
+      "label": "Collection Date and Time",
+      "reqd": 1,
+      "read_only": 1
+    },
+    {
+      "fieldname": "reversed_by",
+      "fieldtype": "Link",
+      "options": "Payment Entry",
+      "label": "Reversal Reference",
+      "read_only": 1
+    },
+    {
+      "fieldname": "notes",
+      "fieldtype": "Small Text",
+      "label": "Notes",
+      "read_only": 1
+    }
+  ],
+  "permissions": []
+}

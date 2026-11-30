@@ -1,0 +1,5 @@
+[
+  {"dt":"POS Opening Entry","fieldname":"nozom_period_policy_snapshot","label":"NOZOM Period Policy Snapshot","fieldtype":"Long Text","hidden":1,"read_only":1,"no_copy":1,"insert_after":"nozom_opening_idempotency_key"},
+  {"dt":"POS Profile","fieldname":"nozom_post_unpaid_on_closing","label":"Post Unpaid POS Invoices on Closing","fieldtype":"Check","default":"1","insert_after":"nozom_offline_admin_password"},
+  {"dt":"POS Profile","fieldname":"nozom_allow_previous_period_collections","label":"Allow Previous-Period Collections","fieldtype":"Check","default":"0","insert_after":"nozom_post_unpaid_on_closing"}
+]

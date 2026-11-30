@@ -1,3 +1,4 @@
+// Stage54: consolidated invoices are discoverable; posting remains blocked.
 erpnext.PointOfSale.PastOrderSummary = class {
 	constructor({ wrapper, settings, events }) {
 		this.wrapper = wrapper;
@@ -88,6 +89,33 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		this.print_dialog = print_dialog;
 	}
 
+	resolve_display_payment(doc) {
+		const snapshot = doc?.nozom_collection_status ? doc : null;
+		if (snapshot) {
+			const key = snapshot.nozom_collection_status;
+			return { key, label: __(key), paid: flt(snapshot.nozom_collection_paid),
+				outstanding: flt(snapshot.nozom_collection_outstanding) };
+		}
+		return nozom_pos.payment_status?.resolve?.(doc) || {};
+	}
+
+	async refresh_consolidated_display(doc) {
+		if (doc?.doctype !== "POS Invoice" || doc.status !== "Consolidated") return;
+		try {
+			const r = await frappe.call({
+				method: "nozom_pos.api.period_collection_display.get_consolidated_payment_view",
+				args: {pos_invoice: doc.name}, freeze: false,
+			});
+			if (this.doc?.name !== doc.name || this.doc?.doctype !== doc.doctype) return;
+			Object.assign(this.doc, r.message || {});
+			this.attach_document_info(this.doc);
+			this.attach_payment_status_info(this.doc);
+			this.attach_totals_info(this.doc);
+			this.attach_payments_info(this.doc);
+			this.add_summary_btns(this.get_condition_btn_map(false));
+		} catch (error) { console.warn("NOZOM source payment view unavailable", error); }
+	}
+
 	get_upper_section_html(doc) {
 		const order_no = cstr(doc.nozom_order_number || "").trim();
 		const order_no_html = order_no
@@ -103,7 +131,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 			doc.address_display || doc.shipping_address,
 			{ as_html: true }
 		);
-		const pay = nozom_pos.payment_status?.resolve?.(doc) || {};
+		const pay = this.resolve_display_payment(doc);
 		const pay_extra =
 			pay.key === "Partially Paid" || pay.key === "Unpaid"
 				? `<div class="info-row"><span>${__("Paid")}</span><span dir="ltr">${format_currency(
@@ -636,13 +664,12 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		return (
 			doc.docstatus === 1 &&
 			!cint(doc.is_return) &&
-			doc.status !== "Consolidated" &&
-			flt(doc.outstanding_amount) > 0
+			flt(doc.nozom_collection_outstanding ?? doc.outstanding_amount) > 0
 		);
 	}
 
 	get_collect_payment_btn_key(doc = this.doc) {
-		return flt(doc.paid_amount) > 0 ? "Continue Payment" : "Add Payment";
+		return flt(doc.nozom_collection_paid ?? doc.paid_amount) > 0 ? "Continue Payment" : "Add Payment";
 	}
 
 	get_collect_payment_btn_label(doc = this.doc) {
@@ -664,7 +691,8 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		}
 
 		const offline = !window.nozom_pos?.offline?.network || !nozom_pos.offline.network.is_online();
-		if (offline || this.doc?._from_cache) {
+		// Online consolidated invoices may be shown from cache; settlement remains server-blocked.
+		if (offline || (this.doc?._from_cache && this.doc?.status !== "Consolidated")) {
 			if (after_submission) {
 				return [{ condition: true, visible_btns: ["New Order"] }];
 			}
@@ -752,6 +780,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		const condition_btns_map = this.get_condition_btn_map(after_submission);
 
 		this.add_summary_btns(condition_btns_map);
+		void this.refresh_consolidated_display(doc);
 
 		if (after_submission && this.print_receipt_on_order_complete && !doc._nozom_local_queue) {
 			this.print_receipt();
@@ -787,7 +816,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 			return;
 		}
 
-		const pay = nozom_pos.payment_status?.resolve?.(doc) || {};
+		const pay = this.resolve_display_payment(doc);
 		this.$payment_status_container.html(`
 			<div class="summary-row-wrapper">
 				<div>${__("Status")}</div>
@@ -846,9 +875,125 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		);
 	}
 
+	confirm_previous_period_collection() {
+		return new Promise((resolve) => {
+			const arabic = window.nozom_pos?.i18n?.get?.() === "ar";
+			const title = arabic ? "تسديد مبيعات فترة سابقة" : "Previous-period collection";
+			const message = arabic
+				? "أنت الآن تنفذ تسديدات لمبيعات خارج فترتك الحالية. هل تود الاستمرار؟"
+				: "You are collecting payment for sales outside your current period. Continue?";
+			const backdrop = document.createElement("div");
+			backdrop.className = "nozom-prior-collection-overlay";
+			backdrop.style.cssText = "position:fixed!important;inset:0!important;z-index:2147483000!important;display:flex!important;align-items:center!important;justify-content:center!important;background:rgba(0,0,0,.56)!important;padding:16px!important;box-sizing:border-box!important;";
+			const card = document.createElement("div");
+			card.className = "nozom-prior-collection-card";
+			card.setAttribute("role", "alertdialog");
+			card.setAttribute("aria-modal", "true");
+			card.setAttribute("dir", arabic ? "rtl" : "ltr");
+			card.style.cssText = "display:block!important;position:relative!important;box-sizing:border-box!important;width:100%!important;max-width:420px!important;max-height:calc(100vh - 32px)!important;overflow:auto!important;padding:24px!important;border-radius:16px!important;background:#fff!important;color:#171717!important;box-shadow:0 16px 48px rgba(0,0,0,.32)!important;text-align:center!important;";
+			const heading = document.createElement("h3");
+			heading.textContent = title;
+			heading.id = "nozom-prior-collection-title";
+			heading.style.cssText = "display:block!important;color:#171717!important;font-size:20px!important;font-weight:700!important;line-height:1.5!important;margin:0 0 14px!important;";
+			card.setAttribute("aria-labelledby", heading.id);
+			const icon = document.createElement("div");
+			icon.textContent = "⚠️";
+			icon.setAttribute("aria-hidden", "true");
+			icon.style.cssText = "display:block!important;font-size:34px!important;line-height:1.4!important;margin-bottom:10px!important;";
+			const body = document.createElement("p");
+			body.textContent = message;
+			body.id = "nozom-prior-collection-description";
+			body.style.cssText = "display:block!important;visibility:visible!important;opacity:1!important;color:#333!important;font-size:17px!important;line-height:1.85!important;margin:0 0 24px!important;white-space:normal!important;";
+			card.setAttribute("aria-describedby", body.id);
+			const actions = document.createElement("div");
+			actions.style.cssText = "display:flex!important;gap:12px!important;width:100%!important;flex-wrap:wrap!important;justify-content:center!important;";
+			const cancel = document.createElement("button");
+			cancel.type = "button";
+			cancel.textContent = arabic ? "إلغاء" : "Cancel";
+			cancel.style.cssText = "display:block!important;flex:1 1 140px!important;min-height:58px!important;min-width:120px!important;background:#f1f3f5!important;color:#212529!important;border:1px solid #ccd0d4!important;border-radius:12px!important;font-size:17px!important;font-weight:600!important;cursor:pointer!important;touch-action:manipulation!important;";
+			const accept = document.createElement("button");
+			accept.type = "button";
+			accept.textContent = arabic ? "نعم، استمرار" : "Yes, continue";
+			accept.style.cssText = "display:block!important;flex:1 1 140px!important;min-height:58px!important;min-width:120px!important;background:#2563eb!important;color:#fff!important;border:1px solid #2563eb!important;border-radius:12px!important;font-size:17px!important;font-weight:700!important;cursor:pointer!important;touch-action:manipulation!important;";
+			let finished = false;
+			const previousFocus = document.activeElement;
+			const onKey = (event) => {
+				if (event.key === "Escape") { event.preventDefault(); finish(false); }
+				if (event.key === "Tab") {
+					const next = event.shiftKey ? accept : cancel;
+					if (document.activeElement === (event.shiftKey ? cancel : accept)) {
+						event.preventDefault(); next.focus();
+					}
+				}
+			};
+			const finish = (accepted) => {
+				if (finished) return;
+				finished = true;
+				document.removeEventListener("keydown", onKey, true);
+				backdrop.remove();
+				if (previousFocus?.isConnected && typeof previousFocus.focus === "function") previousFocus.focus();
+				resolve(accepted);
+			};
+			cancel.addEventListener("click", () => finish(false));
+			accept.addEventListener("click", () => finish(true));
+			backdrop.addEventListener("click", (event) => { if (event.target === backdrop) finish(false); });
+			card.append(heading, icon, body, actions);
+			actions.append(cancel, accept);
+			backdrop.append(card);
+			document.body.append(backdrop);
+			document.addEventListener("keydown", onKey, true);
+			cancel.focus();
+		});
+	}
+
+	async open_consolidated_collection_pilot() {
+		let context;
+		try {
+			const response = await frappe.call({
+				method: "nozom_pos.api.period_collection_ui.get_consolidated_collection_context",
+				args: { pos_invoice: this.doc.name }, freeze: true,
+			});
+			context = response.message || {};
+		} catch (e) { return; }
+		if (!context.can_collect) {
+			frappe.msgprint({
+				title: __("Previous-Period POS Collections"),
+				message: context.reason === "PILOT_DISABLED"
+					? __("This invoice was consolidated. Payment collection is not yet authorized. No payment has been recorded.")
+					: __("This invoice has no outstanding amount."),
+				indicator: "orange",
+			});
+			return;
+		}
+		if (!(await this.confirm_previous_period_collection())) return;
+		const methods = (context.modes || []).map(mode => ({label: __(mode), value: mode}));
+		if (!methods.length) return frappe.msgprint(__("No Mode of Payment configured in POS Profile."));
+		// stage73_consolidated_checkout: reuse NOZOM POS touch checkout with one posted tender per request.
+		const ctrl = this.events.get_controller?.() || window.cur_pos || this.events;
+		const checkout = window.nozom_pos?.checkout_popup;
+		if (!checkout?.open_collect) return frappe.msgprint(__("Checkout payment UI is unavailable."));
+		const paid = flt(context.source_paid_amount ?? (flt(context.source_total) - flt(context.source_outstanding)));
+		return checkout.open_collect(ctrl, {
+			invoice: { ...this.doc, doctype: "POS Invoice", name: this.doc.name },
+			invoice_total: flt(context.source_total || this.get_invoice_total_amount(this.doc)),
+			outstanding_amount: flt(context.source_outstanding ?? context.outstanding),
+			paid_amount: paid,
+			currency: context.currency || this.doc.currency,
+			modes: methods.map(m => ({mode_of_payment: m.value})),
+			order_summary: this,
+			prior_consolidated: true,
+		});
+	}
+
 	async open_collect_payment_dialog() {
 		if (!this.doc || !this.can_collect_payment(this.doc)) {
 			return;
+		}
+		// Stage72 pilot: consolidated POS invoices must use the verified,
+		// source-attributed accounting receipt service, never update_payments.
+		if (this.doc.doctype === "POS Invoice" &&
+			(this.doc.status === "Consolidated" || this.doc.consolidated_invoice)) {
+			return this.open_consolidated_collection_pilot();
 		}
 
 		const context = await frappe.call({
@@ -869,6 +1014,18 @@ erpnext.PointOfSale.PastOrderSummary = class {
 			});
 			await this.reload_summary_from_server();
 			return;
+		}
+
+		// Prior-period receipts: confirm intent before opening payment UI.
+		// This is not payment authorization; the server still controls eligibility.
+		const notice = await frappe.call({
+			method: "nozom_pos.api.period_previous_collection_notice.get_previous_period_notice",
+			args: { doctype: this.doc.doctype, name: this.doc.name,
+				pos_profile: this.settings?.name || this.doc.pos_profile },
+		});
+		if (notice.message?.requires_confirmation) {
+			const accepted = await this.confirm_previous_period_collection();
+			if (!accepted) return;
 		}
 
 		const modes = (message.modes_of_payment || [])
@@ -1282,6 +1439,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 
 		const doc = await frappe.db.get_doc(this.doc.doctype, this.doc.name);
 		this.load_summary_of(doc);
+		await this.refresh_consolidated_display(doc);
 	}
 
 	attach_document_info(doc) {
@@ -1330,6 +1488,12 @@ erpnext.PointOfSale.PastOrderSummary = class {
 				this.$payment_container.append(payment_dom);
 			}
 		});
+		(doc.nozom_collection_receipts || []).forEach((receipt) => {
+			this.$payment_container.append(this.get_payment_html(doc, {
+				mode_of_payment: receipt.mode_of_payment,
+				amount: receipt.amount,
+			}));
+		});
 		if (doc.redeem_loyalty_points && doc.loyalty_amount) {
 			const payment_dom = this.get_payment_html(doc, {
 				mode_of_payment: "Loyalty Points",
@@ -1341,7 +1505,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 
 	attach_totals_info(doc) {
 		this.$totals_container.html("");
-		const pay = nozom_pos.payment_status?.resolve?.(doc) || {};
+		const pay = this.resolve_display_payment(doc);
 		const gross = flt(doc.total) || flt(doc.net_total) + flt(doc.discount_amount);
 		const rows = [
 			[__("Gross Total"), gross],

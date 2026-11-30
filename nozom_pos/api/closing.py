@@ -19,6 +19,8 @@ Doing insert+submit in one uncommitted transaction caused:
 from __future__ import annotations
 
 import json
+import re
+from decimal import Decimal, InvalidOperation
 
 import frappe
 from frappe import _
@@ -473,6 +475,7 @@ def _prepare_closing_doc(
 	if opening.docstatus != 1 or opening.status != "Open":
 		frappe.throw(_("Selected POS Opening Entry should be open."), title=_("Invalid Opening Entry"))
 
+
 	period_end = get_datetime(period_end) if period_end else now_datetime()
 	data = get_invoices(
 		opening.period_start_date,
@@ -626,7 +629,7 @@ def get_closing_preview(pos_opening_entry: str):
 	cash_sales = sum(flt(r.get("sales_amount") or 0) for r in cash_rows)
 	cash_expected = sum(flt(r["expected_amount"]) for r in cash_rows)
 
-	return {
+	preview = {
 		"opening": {
 			"name": opening.name,
 			"company": opening.company,
@@ -636,6 +639,9 @@ def get_closing_preview(pos_opening_entry: str):
 			"posting_date": opening.posting_date,
 			"status": opening.status,
 		},
+		"period_policy": __import__("nozom_pos.api.period_policy_storage", fromlist=["opening_policy_context"]).opening_policy_context(
+			opening, has_field=lambda dt, field: frappe.get_meta(dt).has_field(field)
+		),
 		"session": session,
 		"period_end_date": closing.period_end_date,
 		"currency": currency,
@@ -658,6 +664,18 @@ def get_closing_preview(pos_opening_entry: str):
 		"total_quantity": flt(closing.total_quantity),
 		"total_taxes_and_charges": flt(closing.total_taxes_and_charges),
 	}
+
+	# Display-only classification: never change native closing reconciliation here.
+	from nozom_pos.api.period_cashflow_preview import get_prior_period_preview
+	preview["prior_period_cashflow"] = get_prior_period_preview(
+		opening_name=opening.name, payment_rows=payment_rows
+	)
+	# Informational proposal only. Never mutate ERPNext's closing/payment rows.
+	from nozom_pos.api.period_drawer_plan import build_drawer_plan
+	preview["prior_period_drawer_plan"] = build_drawer_plan(
+		payment_rows=payment_rows, cashflow=preview["prior_period_cashflow"]
+	)
+	return preview
 
 
 def _is_lock_timeout(exc: BaseException) -> bool:
@@ -953,6 +971,8 @@ def _submit_existing_or_new(
 	closing_amounts: dict,
 	period_end_date,
 	cash_denominations,
+	prior_reconciliation=None,
+	original_payment_reconciliation=None,
 ):
 	choice = _select_canonical_closing(_closings_for_opening(pos_opening_entry))
 	action = choice.get("action")
@@ -1005,6 +1025,12 @@ def _submit_existing_or_new(
 			title=_("POS Closing Failed"),
 		)
 
+	if prior_reconciliation is not None:
+		# The native ledger is authoritative. Do not modify sales, VAT, or invoices.
+		from nozom_pos.api.period_prior_closing_runtime import strict_match_native_rows
+		prepared.set("payment_reconciliation", prior_reconciliation)
+		strict_match_native_rows(prepared, prior_reconciliation)
+
 	if action == "retry_draft":
 		closing = frappe.get_doc("POS Closing Entry", _row_get(choice.get("closing"), "name"))
 		closing = _copy_prepared_closing(closing, prepared)
@@ -1015,6 +1041,18 @@ def _submit_existing_or_new(
 		frappe.db.commit()
 		closing.reload()
 
+	prior_ctx = None
+	if prior_reconciliation is not None:
+		if original_payment_reconciliation is None:
+			raise ValueError('MISSING_ORIGINAL_CASHIER_COUNTS')
+		prior_ctx = {
+			'closing': closing.name,
+			'opening': pos_opening_entry,
+			'payment_reconciliation': original_payment_reconciliation,
+			'cash_denominations': cash_denominations,
+		}
+	previous_ctx = getattr(frappe.flags, 'nozom_prior_closing_context', None)
+	frappe.flags.nozom_prior_closing_context = prior_ctx
 	try:
 		closing.submit()
 	except Exception as e:
@@ -1036,6 +1074,8 @@ def _submit_existing_or_new(
 			err_msg or _("Could not close POS period."),
 			title=_("POS Closing Failed"),
 		)
+	finally:
+		frappe.flags.nozom_prior_closing_context = previous_ctx
 
 	closing.reload()
 
@@ -1051,6 +1091,66 @@ def _submit_existing_or_new(
 	if choice.get("duplicates"):
 		result["duplicate_closings"] = [_row_get(row, "name") for row in choice.get("duplicates") or []]
 	return result
+
+
+@frappe.whitelist()
+def get_prior_collection_closing_review(
+	pos_opening_entry: str, payment_reconciliation=None, cash_denominations=None,
+):
+	"""Read-only UI gate. Never authorizes closing, collection, or GL posting.
+
+	The authoritative submit hook and closing_collection_guard remain unchanged.
+	If records exist, return a cashier-visible blocked verdict only after the
+	server has run its independently verified, no-write reconciliation preview.
+	"""
+	frappe.has_permission('POS Closing Entry', 'create', throw=True)
+	frappe.has_permission('POS Closing Entry', 'submit', throw=True)
+	if not isinstance(pos_opening_entry, str) or not pos_opening_entry.strip():
+		frappe.throw(_('POS Opening Entry is required.'))
+	opening = frappe.get_doc('POS Opening Entry', pos_opening_entry)
+	if not frappe.has_permission('POS Opening Entry', 'read', doc=opening):
+		frappe.throw(_('Not permitted to inspect POS opening'), frappe.PermissionError)
+	if opening.docstatus != 1 or opening.status != 'Open':
+		frappe.throw(_('POS Opening Entry is not open.'))
+	if not frappe.db.exists('DocType', 'NOZOM POS Collection'):
+		return {'prior_collection_blocked': False, 'review_only': True}
+	prior_exists = frappe.db.exists(
+		'NOZOM POS Collection', {'collecting_pos_opening_entry': pos_opening_entry}
+	)
+	if not prior_exists:
+		return {'prior_collection_blocked': False, 'review_only': True}
+	from nozom_pos.api.period_drawer_submit_preflight import get_closing_reconciliation_preflight
+	preflight = get_closing_reconciliation_preflight(
+		pos_opening_entry, payment_reconciliation, cash_denominations=cash_denominations
+	)
+	if (preflight.get('submission_authorized') is not False
+			or preflight.get('write_authorized') is not False
+			or preflight['native_reconciliation_preview'].get('posting_authorized') is not False):
+		raise ValueError('UNEXPECTED_RECONCILIATION_AUTHORIZATION')
+	# Stage70: compare the verified ledger plan against the actual *unsaved*
+	# native ERPNext closing document. No ledger/closing writes and no submit.
+	from nozom_pos.api.period_native_collection_candidate import validate_unsaved_native_draft
+	prepared, _opening, _data, _payments, _denoms, _total, _has = _prepare_closing_doc(
+		pos_opening_entry,
+		closing_amounts=_parse_closing_amounts(payment_reconciliation),
+		cash_denominations=_parse_denominations(cash_denominations),
+	)
+	draft_candidate = validate_unsaved_native_draft(
+		draft=prepared, opening_name=pos_opening_entry, verified_preflight=preflight,
+	)
+	pilot_ready = (frappe.conf.get('nozom_pos_prior_collections_enabled') is True
+		and frappe.conf.get('nozom_pos_prior_closing_enabled') is True)
+	if pilot_ready:
+		from nozom_pos.api.period_prior_closing_runtime import validated_closing_plan
+		validated_closing_plan(pos_opening_entry, payment_reconciliation, cash_denominations)
+	return {
+		'prior_collection_blocked': not pilot_ready,
+		'review_only': not pilot_ready,
+		'reason': 'PRIOR_COLLECTIONS_NOT_IN_CLOSING_RECONCILIATION',
+		'previous_period_collections_total': preflight['previous_period_collections_total'],
+		'proposed_payment_reconciliation': draft_candidate['candidate_payment_reconciliation'],
+		'native_draft_verified': True,
+	}
 
 
 @frappe.whitelist()
@@ -1070,11 +1170,30 @@ def submit_closing_entry(
 
 	try:
 		with filelock(lock_name, timeout=_CLOSE_LOCK_TIMEOUT):
+			# Verify explicit cashier counts for any existing prior-period ledger entries.
+			# This is READ ONLY: it does not authorize accounting writes or relax
+			# the existing fail-closed collection guard below.
+			prior_proposal = None
+			if frappe.db.exists("DocType", "NOZOM POS Collection"):
+				prior_exists = frappe.db.exists(
+					"NOZOM POS Collection", {"collecting_pos_opening_entry": pos_opening_entry}
+				)
+				if prior_exists:
+					from nozom_pos.api.period_prior_closing_runtime import validated_closing_plan
+					prior_proposal = validated_closing_plan(
+						pos_opening_entry, payment_reconciliation, cash_denominations
+					)
+			else:
+				# Existing empty-ledger closing behavior remains unchanged.
+				from nozom_pos.api.period_closing_collection_guard import enforce_opening_collection_guard
+				enforce_opening_collection_guard(pos_opening_entry)
 			return _submit_existing_or_new(
 				pos_opening_entry,
 				closing_amounts,
 				period_end_date,
 				cash_denominations,
+				prior_reconciliation=prior_proposal,
+				original_payment_reconciliation=payment_reconciliation,
 			)
 	except LockTimeoutError:
 		state = _closing_state_for_opening(pos_opening_entry)
@@ -1243,6 +1362,8 @@ def submit_opening_entry(
 	balance_details=None,
 	cash_denominations=None,
 	idempotency_key: str | None = None,
+    cash_count_mode: str | None = None,
+    direct_cash_amount=None,
 ):
 	"""Create + submit POS Opening Entry (Desk-equivalent) with NOZOM cash count."""
 	frappe.has_permission("POS Opening Entry", "create", throw=True)
@@ -1284,7 +1405,25 @@ def submit_opening_entry(
 			)
 		)
 
+	# NOZOM STAGE51 OPENING DIRECT CASH MODE
+	direct_mode = cash_count_mode == "direct"
+	if cash_count_mode not in (None, "", "denoms", "direct"):
+		frappe.throw(_("Unsupported opening cash count mode."))
 	denom_rows, denom_total, _has_denom = _normalize_denoms(cash_denominations)
+	if direct_mode:
+		if _has_denom:
+			frappe.throw(_("Direct cash total cannot be combined with denominations."))
+		raw = str(direct_cash_amount or "").strip()
+		if not re.fullmatch(r"\d+(?:\.\d{1,2})?", raw):
+			frappe.throw(_("Enter a valid opening cash total with no more than two decimals."))
+		try:
+			amount_decimal = Decimal(raw)
+		except InvalidOperation:
+			frappe.throw(_("Invalid opening cash total."))
+		if not amount_decimal.is_finite() or amount_decimal > Decimal("999999999"):
+			frappe.throw(_("Opening cash total is out of range."))
+		denom_total = float(amount_decimal)
+		denom_rows = []
 
 	# Build payment balances — Cash MOP opening = denomination total
 	payments = list(balance_details or [])
@@ -1296,6 +1435,8 @@ def submit_opening_entry(
 	mop_types = _mop_types([p.get("mode_of_payment") for p in payments if p.get("mode_of_payment")])
 	cash_modes = [m for m, t in mop_types.items() if t == "Cash"]
 	primary_cash = cash_modes[0] if cash_modes else None
+	if direct_mode and not primary_cash:
+		frappe.throw(_("Direct cash total requires a Cash mode of payment."))
 
 	normalized = []
 	seen = set()
@@ -1328,13 +1469,21 @@ def submit_opening_entry(
 
 	if frappe.get_meta("POS Opening Entry").has_field("nozom_cash_denomination_json"):
 		doc.nozom_cash_denomination_json = json.dumps(
-			{"denominations": denom_rows, "total": denom_total},
+			{"denominations": denom_rows, "total": denom_total, "count_mode": "direct" if direct_mode else "denoms"},
 			ensure_ascii=False,
 		)
 	if idempotency_key and frappe.get_meta("POS Opening Entry").has_field("nozom_opening_idempotency_key"):
 		doc.nozom_opening_idempotency_key = idempotency_key
 
 	doc.insert()
+	# Original policy is attached to the opening, never read anew at closing.
+	from nozom_pos.api.period_policy_storage import persist_opening_policy
+	persist_opening_policy(
+		doc,
+		get_profile=lambda name: frappe.get_doc("POS Profile", name),
+		has_field=lambda dt, field: frappe.get_meta(dt).has_field(field),
+		write_snapshot=lambda opening, value: opening.db_set("nozom_period_policy_snapshot", value, update_modified=False),
+	)
 	doc.submit()
 
 	return doc.as_dict()

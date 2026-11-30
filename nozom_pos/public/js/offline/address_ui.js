@@ -130,7 +130,7 @@ nozom_pos.address_ui = (() => {
 		const country = cstr(values.country || "").trim() || (await default_country());
 		const city = cstr(values.city || "").trim() || cstr(values.address_line1 || "").trim() || "N/A";
 
-		const payload = {
+		const field_payload = {
 			doctype: "Address",
 			address_title: values.address_title,
 			address_type: "Shipping",
@@ -144,14 +144,36 @@ nozom_pos.address_ui = (() => {
 			nozom_mobile_no: values.mobile_no || "",
 			nozom_recipient_name: values.recipient_name || "",
 			nozom_delivery_location_link: location,
-			is_shipping_address: 1,
-			links: [{ link_doctype: "Customer", link_name: customer }],
 		};
+		// Flags only when the UI explicitly provides them.
+		if (Object.prototype.hasOwnProperty.call(values, "is_shipping_address")) {
+			field_payload.is_shipping_address = cint(values.is_shipping_address);
+		}
+		if (Object.prototype.hasOwnProperty.call(values, "is_primary_address")) {
+			field_payload.is_primary_address = cint(values.is_primary_address);
+		}
 
 		if (existing_name) {
 			const doc = await frappe.db.get_doc("Address", existing_name);
-			Object.assign(doc, payload);
+			// Preserve all existing Dynamic Links for shared addresses.
+			const existing_links = Array.isArray(doc.links)
+				? doc.links.map((row) => ({
+						link_doctype: row.link_doctype,
+						link_name: row.link_name,
+				  }))
+				: [];
+			Object.assign(doc, field_payload);
 			doc.name = existing_name;
+			doc.links = existing_links;
+			const has_customer = existing_links.some(
+				(l) => l.link_doctype === "Customer" && cstr(l.link_name) === cstr(customer)
+			);
+			if (!has_customer && customer) {
+				doc.links = [
+					...existing_links,
+					{ link_doctype: "Customer", link_name: customer },
+				];
+			}
 			await frappe.call({
 				method: "frappe.client.save",
 				args: { doc },
@@ -159,7 +181,14 @@ nozom_pos.address_ui = (() => {
 			return existing_name;
 		}
 
-		const doc = await frappe.db.insert(payload);
+		const create_payload = {
+			...field_payload,
+			is_shipping_address: Object.prototype.hasOwnProperty.call(values, "is_shipping_address")
+				? cint(values.is_shipping_address)
+				: 1,
+			links: [{ link_doctype: "Customer", link_name: customer }],
+		};
+		const doc = await frappe.db.insert(create_payload);
 		return doc.name;
 	}
 

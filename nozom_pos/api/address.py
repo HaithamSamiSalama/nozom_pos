@@ -11,29 +11,24 @@ def _cstr(value):
 
 @frappe.whitelist()
 def get_addresses_for_customers(customers):
-	"""Batch-load addresses for POS preload (customers list JSON)."""
-	if isinstance(customers, str):
-		customers = frappe.parse_json(customers)
-	if not isinstance(customers, list):
-		return {}
+	"""Batch-load addresses for POS — no first-80/120 artificial customer cap."""
+	from nozom_pos.api.customers import get_addresses_for_customers as _batched
 
-	out = {}
-	for customer in customers[:120]:
-		name = _cstr(customer)
-		if not name:
-			continue
-		out[name] = get_customer_addresses(name)
-	return out
+	return _batched(customers)
 
 
 @frappe.whitelist()
 def get_customer_addresses(customer):
 	"""Return Address docs linked to Customer for POS cache/selection."""
+	from nozom_pos.api.customers import _assert_master_read_permissions, _filter_readable
+
 	customer = _cstr(customer)
 	if not customer:
 		return []
 
-	frappe.has_permission("Customer", "read", throw=True)
+	_assert_master_read_permissions()
+	if not _filter_readable("Customer", [customer]):
+		frappe.throw(_("Not permitted."), frappe.PermissionError)
 
 	links = frappe.get_all(
 		"Dynamic Link",
@@ -66,12 +61,15 @@ def get_customer_addresses(customer):
 	if frappe.db.has_column("Address", "nozom_recipient_name"):
 		fields.append("nozom_recipient_name")
 
-	rows = frappe.get_all(
+	rows = frappe.get_list(
 		"Address",
 		filters={"name": ["in", names], "disabled": 0},
 		fields=fields,
 		order_by="is_shipping_address desc, is_primary_address desc, modified desc",
+		limit_page_length=len(names),
 	)
+	readable = set(_filter_readable("Address", [r.name for r in rows]))
+	rows = [r for r in rows if r.name in readable]
 
 	out = []
 	for row in rows:
@@ -199,9 +197,12 @@ def _sync_one_address(payload):
 			"pincode": _cstr(payload.get("pincode")),
 			"country": _default_country(payload),
 			"phone": _cstr(payload.get("phone")),
-			"is_primary_address": cint(payload.get("is_primary_address")),
-			"is_shipping_address": cint(payload.get("is_shipping_address") if payload.get("is_shipping_address") is not None else 1),
 		}
+		# Primary/shipping flags: only apply when explicitly provided.
+		if "is_primary_address" in payload and payload.get("is_primary_address") is not None:
+			values["is_primary_address"] = cint(payload.get("is_primary_address"))
+		if "is_shipping_address" in payload and payload.get("is_shipping_address") is not None:
+			values["is_shipping_address"] = cint(payload.get("is_shipping_address"))
 		if frappe.db.has_column("Address", "nozom_delivery_location_link"):
 			values["nozom_delivery_location_link"] = location
 		if frappe.db.has_column("Address", "nozom_mobile_no"):
@@ -235,8 +236,20 @@ def _sync_one_address(payload):
 						pass
 
 			doc = frappe.get_doc("Address", server_name)
+			# Preserve existing Dynamic Links for shared addresses — never replace
+			# all links with only the currently selected Customer on edit.
+			existing_links = [
+				{"link_doctype": row.link_doctype, "link_name": row.link_name}
+				for row in (doc.links or [])
+			]
 			for field, value in values.items():
 				doc.set(field, value)
+			# Ensure current customer remains linked without wiping others.
+			if customer_name and not any(
+				_cstr(l.get("link_doctype")) == "Customer" and _cstr(l.get("link_name")) == customer_name
+				for l in existing_links
+			):
+				doc.append("links", {"link_doctype": "Customer", "link_name": customer_name})
 			doc.save()
 			return {
 				"status": "SYNCED",
@@ -248,10 +261,16 @@ def _sync_one_address(payload):
 				"modified": str(doc.modified),
 			}
 
+		# CREATE only: seed links with the creating customer.
+		create_values = {
+			**values,
+			"is_primary_address": values.get("is_primary_address", 0),
+			"is_shipping_address": values.get("is_shipping_address", 1),
+		}
 		doc = frappe.get_doc(
 			{
 				"doctype": "Address",
-				**values,
+				**create_values,
 				"links": [{"link_doctype": "Customer", "link_name": customer_name}],
 			}
 		)

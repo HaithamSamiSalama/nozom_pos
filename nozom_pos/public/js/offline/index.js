@@ -50,14 +50,58 @@ nozom_pos.offline.init = async function init_offline_layer(ctx = {}) {
 	const refresh_stats = async () => {
 		try {
 			const stats = await nozom_pos.offline.catalog.get_cache_stats(pos_profile);
-			const queue_counts = await nozom_pos.offline.tx_queue.counts();
+			const scope = {
+				pos_profile,
+				company,
+				pos_opening,
+				user: frappe.session.user,
+				site: frappe.boot?.sitename || window.location?.hostname || "",
+			};
+			const queue_counts = await nozom_pos.offline.tx_queue.counts(scope);
 			const terminal = nozom_pos.offline.tx_queue.terminal_id?.() || "";
+			let unresolved = 0;
+			try {
+				unresolved = cint(
+					await nozom_pos.offline.checkout_identity?.count_unresolved?.(scope)
+				);
+			} catch (e) {
+				unresolved = 0;
+			}
+			let cust_counts = { queued: 0, failed: 0, conflicts: 0, syncing: 0 };
+			let addr_counts = { queued: 0, failed: 0, conflicts: 0, syncing: 0 };
+			try {
+				cust_counts =
+					(await nozom_pos.offline.customer_store?.counts?.()) || cust_counts;
+			} catch (e) {
+				/* ignore */
+			}
+			try {
+				addr_counts =
+					(await nozom_pos.offline.address_store?.counts?.()) || addr_counts;
+			} catch (e) {
+				/* ignore */
+			}
+			// Stage 35 — Synced only when invoices AND customer/address queues are idle.
 			nozom_pos.offline.status_ui.update({
 				online: nozom_pos.offline.network.is_online(),
-				queued: queue_counts.queued,
-				failed: queue_counts.failed || 0,
-				syncing: queue_counts.syncing,
-				conflicts: queue_counts.conflicts,
+				queued:
+					cint(queue_counts.queued) +
+					unresolved +
+					cint(cust_counts.queued) +
+					cint(addr_counts.queued),
+				failed:
+					cint(queue_counts.failed) +
+					cint(cust_counts.failed) +
+					cint(addr_counts.failed),
+				syncing:
+					cint(queue_counts.syncing) +
+					cint(cust_counts.syncing) +
+					cint(addr_counts.syncing),
+				conflicts:
+					cint(queue_counts.conflicts) +
+					cint(cust_counts.conflicts) +
+					cint(addr_counts.conflicts),
+				unresolved_checkouts: unresolved,
 				cache_items: stats.item_count || 0,
 				terminal_id: terminal,
 			});
@@ -79,8 +123,41 @@ nozom_pos.offline.init = async function init_offline_layer(ctx = {}) {
 			if (net.online) {
 				nozom_pos.offline.request?.force_unfreeze?.();
 				nozom_pos.offline.sync_worker.flush();
+				// Stage 74: revalidate deps / pricing on reconnect (deduped with startup).
+				if (!window.__nozom_pos_startup_reconnect_pending && window.cur_pos) {
+					window.__nozom_pos_startup_reconnect_pending = true;
+					Promise.resolve()
+						.then(() =>
+							nozom_pos.offline.preload?.run_startup_sync?.(window.cur_pos, {
+								reason: "reconnect",
+							})
+						)
+						.catch((e) => console.warn("NOZOM POS reconnect startup sync:", e))
+						.finally(() => {
+							window.__nozom_pos_startup_reconnect_pending = false;
+						});
+				}
+				// Stage 43: one revision check after reconnect (no polling).
+				if (!window.__nozom_pos_print_reconnect_pending) {
+					window.__nozom_pos_print_reconnect_pending = true;
+					Promise.resolve()
+						.then(() =>
+							nozom_pos.offline.print_cache?.on_reconnect?.(window.cur_pos)
+						)
+						.catch(() => {})
+						.finally(() => {
+							window.__nozom_pos_print_reconnect_pending = false;
+						});
+				}
 			} else {
 				nozom_pos.offline.request?.force_unfreeze?.();
+				try {
+					if (window.cur_pos) {
+						nozom_pos.offline.boot?.evaluate_cold_startup?.(window.cur_pos);
+					}
+				} catch (e) {
+					/* ignore */
+				}
 			}
 		});
 	}

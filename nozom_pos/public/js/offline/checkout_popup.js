@@ -171,6 +171,7 @@ nozom_pos.checkout_popup = (() => {
 			change: 0,
 			invoice,
 			order_summary: order_summary || null,
+			prior_consolidated: false,
 			// Cash overpay allowed — applied amount is capped; change is display-only
 			allow_change: true,
 			cash_received: 0,
@@ -1114,6 +1115,9 @@ nozom_pos.checkout_popup = (() => {
 					st.frm.refresh_field("payments");
 				}
 
+				// Stage 55 — financial completeness before the committing path.
+				nozom_pos.offline?.totals?.prepare_for_online_save?.(st.frm);
+
 				const result = await controller.submit_invoice_with_offline_support({
 					from_checkout_popup: true,
 				});
@@ -1128,6 +1132,15 @@ nozom_pos.checkout_popup = (() => {
 							? check.reason
 							: __("Could not complete payment.");
 					notify(reason, "red");
+					return;
+				}
+				if (result.pending_verification || result.nozom_unknown_outcome) {
+					notify(
+						__(
+							"Payment outcome could not be confirmed. The sale was preserved for verification."
+						),
+						"orange"
+					);
 					return;
 				}
 
@@ -1176,7 +1189,15 @@ nozom_pos.checkout_popup = (() => {
 				}
 			}
 
-			if (
+			if (e?.nozom_unknown_outcome) {
+				request?.mark_if_unreachable?.(e);
+			} else if (e?.nozom_local_validation) {
+				// Finding F — local client validation must not mark backend reachable.
+				nozom_pos.offline?.network?.mark_reachable?.({
+					reason: "checkout_local_validation",
+					local_only: true,
+				});
+			} else if (
 				request?.is_application_error?.(e) ||
 				e?.nozom_application_error ||
 				request?.has_server_response?.(e) ||
@@ -1223,6 +1244,11 @@ nozom_pos.checkout_popup = (() => {
 			return;
 		}
 
+		if (st.prior_consolidated && payments.length !== 1) {
+			notify(__("Choose one payment method per collection."), "orange");
+			return;
+		}
+
 		const previously_paid = flt(st.paid_already, st.precision);
 		const cash_received = flt(st.cash_received, st.precision);
 		const applied_now = flt(st.applied, st.precision);
@@ -1233,7 +1259,29 @@ nozom_pos.checkout_popup = (() => {
 		const request = window.nozom_pos?.offline?.request;
 		try {
 			await request?.with_safe_freeze?.(__("Recording payment..."), async () => {
-				const r = await (request
+				let r;
+				if (st.prior_consolidated) {
+					// Sticky idempotency key until server confirms successful posting.
+					st.prior_request_id ||= (window.crypto?.randomUUID?.() ||
+						`${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^a-zA-Z0-9_-]/g, "");
+					r = await frappe.call({
+						method: "nozom_pos.api.period_collection_ui.collect_consolidated_from_pos",
+						args: {pos_invoice: st.invoice.name, mode_of_payment: payments[0].mode_of_payment,
+							amount: flt(payments[0].amount, st.precision), request_id: st.prior_request_id},
+						freeze: false,
+					});
+					// Posting succeeded. Do not re-post if a follow-up display fetch fails.
+					st.prior_request_id = null;
+					const view = await frappe.call({
+						method: "nozom_pos.api.period_collection_display.get_consolidated_payment_view",
+						args: {pos_invoice: st.invoice.name}, freeze: false,
+					}).catch(() => ({message: {}}));
+					const view_data = view.message || {};
+					r.message = {invoice: {doctype: st.invoice.doctype, name: st.invoice.name,
+						grand_total: st.total, paid_amount: view_data.nozom_collection_paid ?? (previously_paid + applied_now),
+						outstanding_amount: view_data.nozom_collection_outstanding ?? Math.max(0, st.outstanding - applied_now)}};
+				} else {
+				r = await (request
 					? request.call({
 							method: "nozom_pos.api.payment.receive_invoice_payment",
 							args: {
@@ -1254,6 +1302,7 @@ nozom_pos.checkout_popup = (() => {
 							freeze: false,
 					  }));
 
+				}
 				const invoice = r.message?.invoice || {};
 				const result = {
 					offline: false,
@@ -1292,10 +1341,21 @@ nozom_pos.checkout_popup = (() => {
 				bind_success_actions(dialog, result, st);
 				// Success screen is enough — no duplicate toast
 
-				if (st.order_summary?.reload_summary_from_server) {
-					await st.order_summary.reload_summary_from_server();
-				}
-				controller?.recent_order_list?.refresh_list?.();
+				// refresh_list resets the summary; restore the selected invoice after refresh.
+				try {
+					const refresh = controller?.recent_order_list?.refresh_list?.bind(controller.recent_order_list)
+						|| st.order_summary?.events?.refresh_list;
+					if (refresh) await refresh();
+				} catch (e) { console.warn(e); }
+				try {
+					if (st.prior_consolidated && st.order_summary) {
+						const fresh = await frappe.db.get_doc(st.invoice.doctype, st.invoice.name);
+						st.order_summary.load_summary_of(fresh);
+						await st.order_summary.refresh_consolidated_display(fresh);
+					} else {
+						await st.order_summary?.reload_summary_from_server?.();
+					}
+				} catch (e) { console.warn(e); }
 			}, { max_ms: 12000, freeze: true });
 		} catch (e) {
 			console.error("NOZOM POS collect payment failed:", e);
@@ -1404,12 +1464,26 @@ nozom_pos.checkout_popup = (() => {
 			}
 		});
 		dialog.$wrapper.find(".nozom-success-print-receipt").on("click", () => {
+			const router = nozom_pos.printing;
+			// Offline / provisional — always through central router + prepared formats.
 			if (result.offline && (result.tx || result.local_receipt_no)) {
-				nozom_pos.offline.local_print.print_receipt(result.tx || result);
+				const tx = result.tx || result;
+				if (router?.print_document) {
+					router.print_document({
+						offline: true,
+						tx,
+						kitchen: false,
+						print_format: result.print_format,
+						settings: cur_pos?.settings,
+						pos_profile: cur_pos?.pos_profile || tx.pos_profile || "",
+						job_type: "RECEIPT",
+					});
+				} else {
+					nozom_pos.offline.local_print.print_receipt(tx);
+				}
 				return;
 			}
 			if (!result.doctype || !result.name) return;
-			const router = nozom_pos.printing;
 			if (!router?.print_document) {
 				frappe.utils.print(
 					result.doctype,
@@ -1433,12 +1507,25 @@ nozom_pos.checkout_popup = (() => {
 			});
 		});
 		dialog.$wrapper.find(".nozom-success-print-kitchen").on("click", () => {
+			const router = nozom_pos.printing;
 			if (result.offline && (result.tx || result.local_receipt_no)) {
-				nozom_pos.offline.local_print.print_kitchen(result.tx || result);
+				const tx = result.tx || result;
+				if (router?.print_document) {
+					router.print_document({
+						offline: true,
+						tx,
+						kitchen: true,
+						print_format: result.kitchen_format,
+						settings: cur_pos?.settings,
+						pos_profile: cur_pos?.pos_profile || tx.pos_profile || "",
+						job_type: "KITCHEN",
+					});
+				} else {
+					nozom_pos.offline.local_print.print_kitchen(tx);
+				}
 				return;
 			}
 			if (!result.doctype || !result.name || !result.kitchen_format) return;
-			const router = nozom_pos.printing;
 			if (!router?.print_document) {
 				frappe.utils.print(
 					result.doctype,
@@ -1723,6 +1810,7 @@ nozom_pos.checkout_popup = (() => {
 			order_summary: opts.order_summary,
 		});
 
+		state.prior_consolidated = Boolean(opts.prior_consolidated);
 		assign_opening_payment(state);
 		set_buffer_from_selected(state);
 		sync_totals(state);
