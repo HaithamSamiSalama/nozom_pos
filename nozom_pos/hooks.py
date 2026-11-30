@@ -328,6 +328,7 @@ fixtures = [
                     "Sales Invoice-order_notes",
                     "POS Invoice-order_notes",
                     "POS Invoice-nozom_pos_opening_entry",
+                    "Sales Invoice-nozom_pos_opening_entry",
                     "POS Invoice-nozom_idempotency_key",
                     "Sales Invoice-nozom_idempotency_key",
                     "POS Invoice-nozom_order_number",
@@ -379,6 +380,9 @@ fixtures = [
 
 doc_events = {
     "POS Invoice": {
+        "before_insert": "nozom_pos.api.period_opening_link.bind_new_pos_invoice",
+    },
+    "Sales Invoice": {
         "before_insert": "nozom_pos.api.period_opening_link.bind_new_pos_invoice",
     },
     "POS Closing Entry": {

@@ -49,7 +49,7 @@ check("idempotency lock", offline_py.includes("acquire_idempotency_lock"));
 check("commit after success", offline_py.includes("frappe.db.commit()"));
 check("full rollback on db abort", offline_py.includes("frappe.db.rollback()"));
 check("authorized tax apply", offline_py.includes("apply_authorized_taxes"));
-check("version 16.10.20", /__version__\s*=\s*"16\.10\.20"/.test(read("__init__.py")));
+check("version 16.10.20 or newer", Number(read("__init__.py").match(/__version__\s*=\s*"16\.10\.(\d+)"/)?.[1] ?? -1) >= 20);
 
 const sb = {
 	frappe: {

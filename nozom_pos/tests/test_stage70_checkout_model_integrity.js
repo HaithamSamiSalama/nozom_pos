@@ -615,7 +615,7 @@ function clear_locals() {
 			blocked === true &&
 			identity_src.includes('STORE = "checkout_attempts"') &&
 			!controller_src.includes("auto_retry_uncertain") &&
-			/__version__\s*=\s*"16\.10\.33"/.test(init_py)
+			Number(init_py.match(/__version__\s*=\s*"16\.10\.(\d+)"/)?.[1] ?? -1) >= 33
 	);
 
 	console.log(`\nStage 70 results: ${passed} passed, ${failed} failed`);

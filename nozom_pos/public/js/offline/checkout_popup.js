@@ -1000,17 +1000,17 @@ nozom_pos.checkout_popup = (() => {
 			frm.refresh_field("change_amount");
 			frm.refresh_field("outstanding_amount");
 		} catch (e) {
-			console.warn("NOZOM POS apply_payments online path failed; using local apply", e);
+			console.warn("NOZOM POS payment preparation failed", e);
 			const request = window.nozom_pos?.offline?.request;
-			if (e?.nozom_application_error || request?.is_application_error?.(e)) {
-				nozom_pos.offline?.network?.mark_reachable?.({ reason: "apply_payments_app_error" });
+
+			if (!request?.is_network_failure?.(e)) {
+				request?.mark_if_unreachable?.(e);
 				throw e;
 			}
-			if (request?.is_network_failure?.(e)) {
-				request.mark_if_unreachable(e);
-			} else {
-				nozom_pos.offline?.network?.mark_reachable?.({ reason: "apply_payments_app_error" });
-			}
+
+			request.mark_if_unreachable(e);
+			if (nozom_pos.offline.network.is_online()) throw e;
+
 			nozom_pos.offline.totals.apply_payments_local(frm, st.modes, {
 				precision: st.precision,
 				change: st.change,
@@ -1189,24 +1189,10 @@ nozom_pos.checkout_popup = (() => {
 				}
 			}
 
-			if (e?.nozom_unknown_outcome) {
-				request?.mark_if_unreachable?.(e);
-			} else if (e?.nozom_local_validation) {
-				// Finding F — local client validation must not mark backend reachable.
-				nozom_pos.offline?.network?.mark_reachable?.({
-					reason: "checkout_local_validation",
-					local_only: true,
-				});
-			} else if (
-				request?.is_application_error?.(e) ||
-				e?.nozom_application_error ||
-				request?.has_server_response?.(e) ||
-				!request?.is_network_failure?.(e)
-			) {
-				nozom_pos.offline?.network?.mark_reachable?.({ reason: "checkout_app_error" });
-			} else {
+			if (!e?.nozom_local_validation && !e?.nozom_unknown_outcome) {
 				request?.mark_if_unreachable?.(e);
 			}
+
 			request?.force_unfreeze?.();
 			controller.cart?.toggle_checkout_btn?.(true);
 			notify(e.nozom_reason || e.message || __("Could not complete payment."), "red");

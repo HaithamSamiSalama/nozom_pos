@@ -251,7 +251,7 @@ const print_files = [
 	"public/js/offline/local_print.js",
 	"public/js/printing/print_router.js",
 ];
-check("V30", "version 16.10.30", /__version__\s*=\s*"16\.10\.30"/.test(init_py));
+check("V30", "version 16.10.30 or newer", Number(init_py.match(/__version__\s*=\s*"16\.10\.(\d+)"/)?.[1] ?? -1) >= 30);
 check("F80a", "print modules present unchanged set", print_files.every((f) => fs.existsSync(path.join(ROOT, f))));
 check(
 	"F79a",

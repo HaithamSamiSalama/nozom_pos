@@ -1967,7 +1967,7 @@ erpnext.PointOfSale.Controller = class {
 					} else if (is_auth) {
 						// Auth failure is not ordinary offline availability.
 						network?.mark_reachable?.({ reason: "auth_error", local_only: true });
-					} else {
+					} else if (has_authoritative_app_response) {
 						network?.mark_reachable?.({ reason: "submit_app_error" });
 					}
 					// Stage 70: pre-dispatch MandatoryError / model-integrity failure
@@ -2060,7 +2060,7 @@ erpnext.PointOfSale.Controller = class {
 					is_uncertain_500 ||
 					(is_network && status === 0)
 				) {
-					if (is_network || is_gateway || is_timeout || status === 0) {
+					if (is_network) {
 						request?.mark_if_unreachable?.(e);
 					}
 					return await fail_unknown({
@@ -2075,7 +2075,7 @@ erpnext.PointOfSale.Controller = class {
 
 				// Case A — never dispatched.
 				const case_a_never_dispatched =
-					!dispatched && (!still_browser_online || (status === 0 && !is_timeout));
+					!dispatched && !still_browser_online;
 				if (case_a_never_dispatched && queue) {
 					request?.mark_if_unreachable?.(e);
 					const check = queue.can_queue_sale(doc, this.settings);
@@ -2586,6 +2586,29 @@ erpnext.PointOfSale.Controller = class {
 		this.page.set_indicator(this.pos_profile, "blue");
 	}
 
+	async recalculate_cart_totals() {
+		const frm = this.frm;
+		const totals = nozom_pos.offline?.totals;
+		const assessment = totals?.tax_mode_assessment?.(frm.doc);
+
+		if (assessment?.supported && totals?.recalculate) {
+			return totals.recalculate(frm);
+		}
+
+		if (!this.is_pos_online()) {
+			throw new Error(__(
+				"This tax configuration cannot be calculated offline. Connect to complete the sale."
+			));
+		}
+
+		if (typeof frm.cscript?.calculate_taxes_and_totals !== "function") {
+			throw new Error("Native ERPNext calculator unavailable");
+		}
+
+		await frm.cscript.calculate_taxes_and_totals();
+		return assessment;
+	}
+
 	async on_cart_update(args) {
 		// Do NOT freeze the whole POS for cart mutations. A dead backend + freeze
 		// was leaving cashiers unable to click anything for 30–60s+.
@@ -2691,19 +2714,11 @@ erpnext.PointOfSale.Controller = class {
 						});
 					if (local_decision?.ok && field === "qty") {
 						local.apply_local_qty(item_row, value);
-						if (nozom_pos.offline.totals?.recalculate) {
-							nozom_pos.offline.totals.recalculate(this.frm);
-						} else {
-							this.frm.cscript?.calculate_taxes_and_totals?.();
-						}
+						await this.recalculate_cart_totals();
 						this.frm.refresh_field("items");
 					} else if (local_decision?.ok && field === "uom") {
 						local.apply_local_uom(item_row, local_decision);
-						if (nozom_pos.offline.totals?.recalculate) {
-							nozom_pos.offline.totals.recalculate(this.frm);
-						} else {
-							this.frm.cscript?.calculate_taxes_and_totals?.();
-						}
+						await this.recalculate_cart_totals();
 						this.frm.refresh_field("items");
 					} else if (offline) {
 						await this.apply_offline_item_field_update(item_row, field, value, item, from_selector);
@@ -2874,11 +2889,7 @@ erpnext.PointOfSale.Controller = class {
 					local.apply_local_new_item(item_row, local_decision, {
 						warehouse: warehouse || this.settings?.warehouse,
 					});
-					if (nozom_pos.offline.totals?.recalculate) {
-						nozom_pos.offline.totals.recalculate(this.frm);
-					} else {
-						this.frm.cscript?.calculate_taxes_and_totals?.();
-					}
+					await this.recalculate_cart_totals();
 					this.frm.refresh_field("items");
 				} else {
 					try {

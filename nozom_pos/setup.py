@@ -209,8 +209,30 @@ NOZOM_POS_CUSTOM_FIELDS = {
 		},
 	],
 
-	"Sales Invoice": _invoice_owned_fields(),
-	"POS Invoice": _invoice_owned_fields(),
+	"Sales Invoice": _invoice_owned_fields() + [
+		{
+			"fieldname": "nozom_pos_opening_entry",
+			"label": "NOZOM POS Opening Entry",
+			"fieldtype": "Link",
+			"options": "POS Opening Entry",
+			"read_only": 1,
+			"hidden": 1,
+			"no_copy": 1,
+			"description": "Original cashier opening; never inferred from invoice dates",
+		},
+	],
+	"POS Invoice": _invoice_owned_fields() + [
+		{
+			"fieldname": "nozom_pos_opening_entry",
+			"label": "NOZOM POS Opening Entry",
+			"fieldtype": "Link",
+			"options": "POS Opening Entry",
+			"read_only": 1,
+			"hidden": 1,
+			"no_copy": 1,
+			"description": "Original cashier opening; never inferred from invoice dates",
+		},
+	],
 	"Address": [
 		{
 			"fieldname": "nozom_address_idempotency_key",

@@ -50,7 +50,20 @@ def bind_new_pos_invoice(doc, method=None):
     The one-opening lookup is a server-side identity resolution for online
     cashier-created invoices, not an attempt to infer from posting dates.
     """
-    if not frappe.db.has_column("POS Invoice", FIELD):
+    if doc.doctype not in ("POS Invoice", "Sales Invoice"):
+        return
+
+    if doc.doctype == "Sales Invoice":
+        from frappe.utils import cint
+
+        if (
+            not cint(doc.get("is_pos"))
+            or not cint(doc.get("is_created_using_pos"))
+            or cint(doc.get("is_consolidated"))
+        ):
+            return
+
+    if not frappe.db.has_column(doc.doctype, FIELD):
         return  # sites not yet migrated: no field, no guess
     profile = doc.get("pos_profile")
     if not profile:
@@ -64,7 +77,13 @@ def bind_new_pos_invoice(doc, method=None):
         return  # offline replay without a link: never substitute the current opening
     openings = frappe.db.get_all(
         "POS Opening Entry",
-        filters={"user": cashier, "pos_profile": profile, "status": "Open", "docstatus": 1},
+        filters={
+            "user": cashier,
+            "pos_profile": profile,
+            "company": doc.get("company"),
+            "status": "Open",
+            "docstatus": 1,
+        },
         fields=["name", "company"], limit_page_length=2,
     )
     openings = [r for r in openings if not doc.get("company") or r.company == doc.company]

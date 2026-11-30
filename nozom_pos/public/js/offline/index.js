@@ -19,7 +19,12 @@ nozom_pos.offline.init = async function init_offline_layer(ctx = {}) {
 
 	if (!window.__nozom_pos_ajax_guard) {
 		window.__nozom_pos_ajax_guard = true;
-		$(document).on("ajaxError.nozom_pos", (_event, jqxhr) => {
+		$(document).on("ajaxError.nozom_pos", (_event, jqxhr, settings, thrownError) => {
+			const failure = cstr(jqxhr?.statusText || thrownError || "").toLowerCase();
+			if (["abort", "aborted", "cancel", "canceled", "cancelled"].includes(failure)) return;
+
+			const url = cstr(settings?.url || "");
+			if (!url.includes("/api/") && !url.includes("cmd=")) return;
 			if (!$("body").hasClass("nozom-pos-page-active")) return;
 			const status = cint(jqxhr?.status);
 			// Only real transport / gateway failures flip Offline.
@@ -209,13 +214,7 @@ nozom_pos.offline.init = async function init_offline_layer(ctx = {}) {
 				nozom_pos.offline.network.mark_reachable({ reason: "ensure_fields" });
 			},
 			error: (r) => {
-				// ensure_offline_fields is best-effort — never flip POS Offline from it.
-				const status = cint(r?.status || r?.xhr?.status || 0);
-				if (status === 0 || status === 502 || status === 503 || status === 504) {
-					nozom_pos.offline.network.mark_unreachable({ reason: "ensure_fields_transport" });
-				} else {
-					nozom_pos.offline.network.mark_reachable({ reason: "ensure_fields_app_error" });
-				}
+				console.warn("NOZOM POS optional field check failed", r);
 			},
 		});
 		nozom_pos.offline.sync_worker.flush();

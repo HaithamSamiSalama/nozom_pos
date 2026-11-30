@@ -171,7 +171,20 @@ nozom_pos.offline.request = (() => {
 		if (err.name === "AbortError") return true;
 
 		const status = http_status(err);
-		if (status === 0 || status === 502 || status === 503 || status === 504) return true;
+		if (status === 502 || status === 503 || status === 504) return true;
+
+		// Missing HTTP status is not transport evidence.
+		// Local JS errors must never trigger offline fallback.
+		const explicit_zero_status = [
+			err.status,
+			err.statusCode,
+			err.http_status,
+			err.xhr?.status,
+		].some(v => v === 0 || v === "0");
+
+		if (status === 0 && explicit_zero_status) {
+			return true;
+		}
 
 		const msg = cstr(err.message || err.statusText || "").toLowerCase();
 		return (
@@ -194,8 +207,12 @@ nozom_pos.offline.request = (() => {
 			nozom_pos.offline?.network?.mark_unreachable?.({ reason: "request_failed" });
 			return true;
 		}
-		// Explicitly keep / restore Online for application responses.
-		nozom_pos.offline?.network?.mark_reachable?.({ reason: "app_or_unknown_response" });
+		// Unknown local errors do not prove backend reachability.
+		if (has_server_response(err) || http_status(err) > 0) {
+			nozom_pos.offline?.network?.mark_reachable?.({
+				reason: "confirmed_server_response"
+			});
+		}
 		return false;
 	}
 

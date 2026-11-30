@@ -195,7 +195,7 @@ const totals_src = read("public/js/offline/totals.js");
 const offline_py = read("api/offline.py");
 const override_py = read("overrides/sales_invoice.py");
 
-check("01", "version 16.10.30", /__version__\s*=\s*"16\.10\.30"/.test(init_py));
+check("01", "version 16.10.30 or newer", Number(init_py.match(/__version__\s*=\s*"16\.10\.(\d+)"/)?.[1] ?? -1) >= 30);
 check("02", "list_unresolved wired into recovery", identity_src.includes("run_recovery") && controller.includes("recover_unresolved_checkouts"));
 check("03", "find_by_checkout_identity used in reconcile", identity_src.includes("find_by_checkout_identity") && identity_src.includes("lookup_server"));
 check("04", "POS init calls recovery", controller.includes('recover_unresolved_checkouts({ reason: "pos_init" })'));

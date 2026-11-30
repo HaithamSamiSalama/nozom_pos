@@ -444,8 +444,12 @@ def _create_and_submit(payload, key, items, payments):
 	              or payload.get("pos_opening"))
 	if opening_id:
 		validate_opening(opening_id, frappe.session.user, doc.pos_profile, doc.company)
-		if frappe.db.has_column("POS Invoice", "nozom_pos_opening_entry") and doctype == "POS Invoice":
-			doc.nozom_pos_opening_entry = opening_id
+		if not frappe.db.has_column(doctype, "nozom_pos_opening_entry"):
+			frappe.throw(
+				_("POS opening linkage is not installed."),
+				frappe.ValidationError,
+			)
+		doc.nozom_pos_opening_entry = opening_id
 	doc.ignore_pricing_rule = 1
 
 	# Historical delivery snapshots (do not live-link updates later)

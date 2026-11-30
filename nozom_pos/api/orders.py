@@ -94,21 +94,26 @@ def get_past_order_list(
 			frappe.throw("Current POS opening is required for period-only invoices")
 		opening = frappe.db.get_value(
 			"POS Opening Entry", pos_opening_entry,
-			["user", "pos_profile", "period_start_date", "status", "docstatus"], as_dict=True,
+			["user", "pos_profile", "company", "period_start_date", "status", "docstatus"], as_dict=True,
 		)
 		if not opening or opening.user != frappe.session.user or opening.status != "Open" or cint(opening.docstatus) != 1:
 			frappe.throw("Current POS opening is not active for this cashier")
 		# Strict identity, NOT a timestamp range; no unlinked legacy invoices.
-		if not frappe.db.has_column("POS Invoice", "nozom_pos_opening_entry"):
-			frappe.throw("POS opening linkage is not installed. Run Stage52 migration.")
+		for invoice_type in ("POS Invoice", "Sales Invoice"):
+			if not frappe.db.has_column(invoice_type, "nozom_pos_opening_entry"):
+				frappe.throw("POS opening linkage is not installed. Run site migration.")
 
 	def _fetch(doctype, status_value=None, name=None, customer_like=None, order_number_like=None):
 		filters = build_invoice_filters(doctype, status_value) if status_value else {}
 		if opening:
-			if doctype != "POS Invoice":
-				return []  # consolidated SI does not represent the opening's invoice identity
 			filters["nozom_pos_opening_entry"] = pos_opening_entry
 			filters["pos_profile"] = opening.pos_profile
+			filters["company"] = opening.company
+
+			if doctype == "Sales Invoice":
+				filters["is_pos"] = 1
+				filters["is_created_using_pos"] = 1
+				filters["is_consolidated"] = 0
 		if name:
 			filters["name"] = ["like", f"%{name}%"]
 		if order_number_like:
@@ -123,7 +128,7 @@ def get_past_order_list(
 
 
 		query_fields = list(fields)
-		if doctype == "POS Invoice" and frappe.db.has_column("POS Invoice", "nozom_pos_opening_entry"):
+		if frappe.db.has_column(doctype, "nozom_pos_opening_entry"):
 			query_fields.append("nozom_pos_opening_entry")
 		kwargs = {
 			"filters": filters,
@@ -179,9 +184,8 @@ def get_past_order_list(
 		seen.add(key)
 		merged.append(row)
 
-	if opening:
-		# Exact opening + POS profile already enforced in SQL. No date inference.
-		merged = [row for row in merged if row.get("doctype") == "POS Invoice"]
+	# Exact opening, profile and company are enforced by each query.
+	# Direct Sales Invoices are included; consolidated invoices are excluded.
 
 
 	# Stage73: source-specific posted collections (not the stale POS Invoice paid_amount).

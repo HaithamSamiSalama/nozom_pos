@@ -114,6 +114,71 @@ nozom_pos.offline.totals = (() => {
         return Boolean(value);
     }
 
+
+	function native_inclusive_signature(doc) {
+		return JSON.stringify({
+			doctype: doc.doctype,
+			company: doc.company,
+			customer: doc.customer,
+			pos_profile: doc.pos_profile,
+			currency: doc.currency,
+			conversion_rate: doc.conversion_rate,
+			taxes_and_charges: doc.taxes_and_charges,
+			tax_category: doc.tax_category,
+			docstatus: doc.docstatus,
+			is_return: doc.is_return,
+			is_debit_note: doc.is_debit_note,
+			shipping_rule: doc.shipping_rule,
+			coupon_code: doc.coupon_code,
+			redeem_loyalty_points: doc.redeem_loyalty_points,
+			loyalty_amount: doc.loyalty_amount,
+			is_cash_or_non_trade_discount:
+				doc.is_cash_or_non_trade_discount,
+			disable_rounded_total: doc.disable_rounded_total,
+			round_row_wise_tax: frappe.flags?.round_row_wise_tax,
+			discount_amount: doc.discount_amount,
+			additional_discount_percentage:
+				doc.additional_discount_percentage,
+			apply_discount_on: doc.apply_discount_on,
+			total_qty: doc.total_qty,
+			total: doc.total,
+			base_total: doc.base_total,
+			net_total: doc.net_total,
+			base_net_total: doc.base_net_total,
+			grand_total: doc.grand_total,
+			base_grand_total: doc.base_grand_total,
+			rounded_total: doc.rounded_total,
+			base_rounded_total: doc.base_rounded_total,
+			rounding_adjustment: doc.rounding_adjustment,
+			base_rounding_adjustment: doc.base_rounding_adjustment,
+			total_taxes_and_charges: doc.total_taxes_and_charges,
+			base_total_taxes_and_charges:
+				doc.base_total_taxes_and_charges,
+			items: (doc.items || []).map(row => ({
+				item_code: row.item_code,
+				qty: row.qty,
+				rate: row.rate,
+				uom: row.uom,
+				conversion_factor: row.conversion_factor,
+				stock_qty: row.stock_qty,
+				amount: row.amount,
+				net_rate: row.net_rate,
+				net_amount: row.net_amount,
+				base_rate: row.base_rate,
+				base_amount: row.base_amount,
+				base_net_rate: row.base_net_rate,
+				base_net_amount: row.base_net_amount,
+				discount_amount: row.discount_amount,
+				discount_percentage: row.discount_percentage,
+				mapped_additional_discount_amount:
+					row.mapped_additional_discount_amount,
+				item_tax_rate: row.item_tax_rate,
+				item_tax_template: row.item_tax_template
+			})),
+			taxes: doc.taxes || []
+		});
+	}
+
     function tax_mode_assessment(doc) {
 		const taxes = doc?.taxes || [];
 		const unsupported = [];
@@ -185,6 +250,19 @@ nozom_pos.offline.totals = (() => {
 			unsupported.push({ reason: "fixed_actual_charges" });
 		}
 
+		const verified_native_inclusive =
+			has_inclusive &&
+			unsupported.length === 1 &&
+			unsupported[0].reason === "tax_inclusive_prices" &&
+			doc._nozom_native_inclusive_preview === true &&
+			typeof doc._nozom_native_inclusive_signature === "string" &&
+			doc._nozom_native_inclusive_signature ===
+				native_inclusive_signature(doc);
+
+		if (verified_native_inclusive) {
+			unsupported.length = 0;
+		}
+
 		const supported = unsupported.length === 0;
 		return {
 			supported,
@@ -196,7 +274,11 @@ nozom_pos.offline.totals = (() => {
 			has_item_tax_override,
 			has_additional_discount,
 			has_multi_currency,
-			mode: supported ? "on_net_total_exclusive" : "unsupported",
+			mode: supported
+				? (has_inclusive
+					? "on_net_total_inclusive_native"
+					: "on_net_total_exclusive")
+				: "unsupported",
 		};
 	}
 
@@ -425,6 +507,235 @@ nozom_pos.offline.totals = (() => {
         return true;
     }
 
+
+	/**
+	 * Stage 35: isolated native inclusive calculation.
+	 * Candidate only: does not mutate the cashier document,
+	 * submit a sale, or relax the offline queue guard.
+	 */
+	function calculate_native_inclusive(frm) {
+		if (!frm?.doc) {
+			throw new Error("Invoice document unavailable");
+		}
+
+		const source = frm.doc;
+		const assessment = tax_mode_assessment(source);
+
+		const eligible =
+			cint(source.docstatus) === 0 &&
+			!cint(source.is_return) &&
+			!cint(source.is_debit_note) &&
+			Number(source.conversion_rate) === 1 &&
+			assessment.has_inclusive &&
+			assessment.unsupported.every(
+				x => x.reason === "tax_inclusive_prices"
+			) &&
+			(source.taxes || []).length === 1 &&
+			(source.items || []).length > 0 &&
+			!source.shipping_rule &&
+			!cint(source.is_cash_or_non_trade_discount) &&
+			!cint(source.redeem_loyalty_points) &&
+			!flt(source.loyalty_amount) &&
+			!source.coupon_code;
+
+		if (!eligible) {
+			throw new Error("Unsupported native inclusive configuration");
+		}
+
+		const tax = source.taxes[0];
+
+		if (
+			tax.charge_type !== "On Net Total" ||
+			!cint(tax.included_in_print_rate) ||
+			!Number.isFinite(Number(tax.rate)) ||
+			Number(tax.rate) < 0 ||
+			cint(tax.dont_recompute_tax) ||
+			cint(tax.set_by_item_tax_template) ||
+			tax.add_deduct_tax === "Deduct" ||
+			tax.category === "Valuation"
+		) {
+			throw new Error("Unsupported inclusive tax row");
+		}
+
+		if (!(source.items || []).every(row =>
+			row.item_code &&
+			Number.isFinite(Number(row.qty)) &&
+			Number(row.qty) > 0 &&
+			row.rate !== null &&
+			row.rate !== undefined &&
+			row.rate !== "" &&
+			Number.isFinite(Number(row.rate)) &&
+			Number(row.rate) >= 0 &&
+			!flt(row.mapped_additional_discount_amount)
+		)) {
+			throw new Error("Invalid inclusive item data");
+		}
+
+		const proto = erpnext.taxes_and_totals?.prototype;
+
+		if (typeof proto?.calculate_discounted_totals !== "function") {
+			throw new Error("Native calculator unavailable");
+		}
+
+		if (frappe.flags?.round_row_wise_tax == null) {
+			throw new Error("Tax rounding policy unavailable");
+		}
+
+		const company_currency =
+			typeof frm.cscript?.get_company_currency === "function"
+				? frm.cscript.get_company_currency()
+				: erpnext.get_company_currency?.(source.company);
+
+		if (!company_currency || company_currency !== source.currency) {
+			throw new Error("Company currency context unavailable");
+		}
+
+		const doc = JSON.parse(JSON.stringify(source));
+
+		erpnext.PointOfSale.apply_rounding_preference?.(doc);
+
+		const calc = Object.create(proto);
+
+		calc.get_company_currency = () => company_currency;
+
+		calc.frm = {
+			doc,
+			_items: doc.items,
+			set_value() {
+				throw new Error("Unexpected native form mutation");
+			},
+			refresh_fields() {}
+		};
+
+		calc.calculate_discounted_totals();
+
+		erpnext.PointOfSale.apply_rounding_preference?.(doc);
+
+		for (const field of [
+			"total_qty",
+			"total",
+			"net_total",
+			"base_total",
+			"base_net_total",
+			"grand_total",
+			"base_grand_total",
+			"total_taxes_and_charges"
+		]) {
+			if (
+				doc[field] === null ||
+				doc[field] === undefined ||
+				doc[field] === "" ||
+				!Number.isFinite(Number(doc[field]))
+			) {
+				throw new Error("Invalid native result: " + field);
+			}
+		}
+
+		return doc;
+	}
+
+
+	/**
+	 * Apply only calculated financial fields.
+	 * Preserve original document and child-row identity.
+	 */
+	function apply_native_inclusive_result(frm, calculated) {
+		const doc = frm.doc;
+
+		if (
+			doc.items.length !== calculated.items.length ||
+			doc.taxes.length !== calculated.taxes.length
+		) {
+			throw new Error("Native calculation row mismatch");
+		}
+
+		const header_fields = [
+			"total_qty",
+			"total",
+			"base_total",
+			"net_total",
+			"base_net_total",
+			"grand_total",
+			"base_grand_total",
+			"total_taxes_and_charges",
+			"base_total_taxes_and_charges",
+			"rounded_total",
+			"base_rounded_total",
+			"rounding_adjustment",
+			"base_rounding_adjustment"
+		];
+
+		const item_fields = [
+			"amount",
+			"base_amount",
+			"base_rate",
+			"net_rate",
+			"net_amount",
+			"base_net_rate",
+			"base_net_amount",
+			"item_tax_amount"
+		];
+
+		const tax_fields = [
+			"tax_amount",
+			"base_tax_amount",
+			"tax_amount_after_discount_amount",
+			"base_tax_amount_after_discount_amount",
+			"total",
+			"base_total",
+			"net_amount",
+			"base_net_amount",
+			"item_wise_tax_detail"
+		];
+
+		const transfer = (target, source, fields) => {
+			for (const field of fields) {
+				if (source[field] !== undefined) {
+					target[field] = source[field];
+				}
+			}
+		};
+
+		for (let i = 0; i < doc.items.length; i++) {
+			const row = doc.items[i];
+			const computed = calculated.items[i];
+
+			if (
+				row.item_code !== computed.item_code ||
+				Number(row.qty) !== Number(computed.qty) ||
+				Number(row.rate) !== Number(computed.rate)
+			) {
+				throw new Error("Native calculation changed sale inputs");
+			}
+		}
+
+		transfer(doc, calculated, header_fields);
+
+		doc.items.forEach((row, i) => {
+			transfer(row, calculated.items[i], item_fields);
+			row.stock_qty =
+				flt(row.qty) * (flt(row.conversion_factor) || 1);
+		});
+
+		doc.taxes.forEach((row, i) => {
+			transfer(row, calculated.taxes[i], tax_fields);
+		});
+
+		const due = erpnext.PointOfSale.get_invoice_total(doc);
+
+		doc.outstanding_amount = flt(
+			Math.max(
+				due - flt(doc.paid_amount) + flt(doc.change_amount),
+				0
+			),
+			precision_for("grand_total")
+		);
+
+		ensure_apply_discount_on(doc, frm);
+
+		return doc;
+	}
+
 	function recalculate(frm) {
 		if (!frm?.doc) return;
 		const doc = frm.doc;
@@ -432,6 +743,40 @@ nozom_pos.offline.totals = (() => {
 
 		// Do not invent totals for unsupported modes — leave server/online path.
 		const assessment = tax_mode_assessment(doc);
+
+		if (
+			assessment.has_inclusive &&
+			assessment.unsupported.every(
+				x => x.reason === "tax_inclusive_prices"
+			) &&
+			(doc.items || []).length
+		) {
+			try {
+				const calculated = calculate_native_inclusive(frm);
+				apply_native_inclusive_result(frm, calculated);
+
+				doc._nozom_native_inclusive_preview = true;
+
+				doc._nozom_native_inclusive_signature =
+					native_inclusive_signature(doc);
+
+				const verified = tax_mode_assessment(doc);
+
+				doc._nozom_offline_tax_supported = verified.supported;
+				doc._nozom_offline_tax_assessment = verified;
+
+				return {
+					...verified,
+					native_preview: true
+				};
+			} catch (err) {
+				doc._nozom_native_inclusive_preview = false;
+				delete doc._nozom_native_inclusive_signature;
+				doc._nozom_offline_tax_supported = false;
+				throw err;
+			}
+		}
+
 		if (!assessment.supported) {
 			doc._nozom_offline_tax_supported = false;
 			doc._nozom_offline_tax_assessment = assessment;
@@ -603,6 +948,7 @@ nozom_pos.offline.totals = (() => {
 
 	return {
         recalculate,
+		calculate_native_inclusive,
         complete_financial_fields,
         prepare_for_online_save,
 		ensure_apply_discount_on,
