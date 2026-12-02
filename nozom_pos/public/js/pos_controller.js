@@ -586,14 +586,135 @@ erpnext.PointOfSale.Controller = class {
 
 		const customer_label = snapshot.customer_name || snapshot.customer || __("No customer");
 
-		frappe.confirm(
-			__(
-				"A previous cart was found ({0} items, {1}). Restore it?",
-				[item_count, customer_label]
-			),
-			() => this.restore_local_cart(snapshot),
-			() => this.clear_local_cart()
-		);
+		const ar = String(
+			nozom_pos.i18n?.get?.() ||
+			frappe.boot?.lang || "en"
+		).toLowerCase().startsWith("ar");
+
+		const esc = frappe.utils.escape_html;
+
+		const choice = await new Promise((resolve) => {
+			let decision = null;
+			let settled = false;
+
+			const dialog = new frappe.ui.Dialog({
+				title: ar
+					? "استعادة السلة السابقة"
+					: "Restore Previous Cart",
+				size: "small",
+				static: true,
+				fields: [{
+					fieldtype: "HTML",
+					fieldname: "recovery_html",
+				}],
+			});
+
+			dialog.$wrapper.addClass(
+				"nozom-cart-recovery-dialog"
+			);
+
+			dialog.fields_dict.recovery_html.$wrapper.html(`
+				<div class="nozom-cart-recovery-content">
+
+					<div class="nozom-cart-recovery-icon">
+						<svg width="36" height="36"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="1.8"
+							stroke-linecap="round"
+							stroke-linejoin="round">
+							<path d="M3 3h2l3 12h11l3-8H6"/>
+							<circle cx="9" cy="20" r="1"/>
+							<circle cx="18" cy="20" r="1"/>
+						</svg>
+					</div>
+
+					<div class="nozom-cart-recovery-title">
+						${ar
+							? "تم العثور على سلة سابقة"
+							: "Previous Cart Found"}
+					</div>
+
+					<div class="nozom-cart-recovery-description">
+						${ar
+							? "لديك عملية بيع سابقة لم يتم إكمالها."
+							: "You have an unfinished sale."}
+					</div>
+
+					<div class="nozom-cart-recovery-details">
+
+						<div class="nozom-cart-recovery-row">
+							<span>${ar ? "العميل" : "Customer"}</span>
+							<strong>${esc(String(customer_label))}</strong>
+						</div>
+
+						<div class="nozom-cart-recovery-row">
+							<span>${ar ? "عدد الأصناف" : "Items"}</span>
+							<strong>${item_count}</strong>
+						</div>
+
+					</div>
+
+					<button type="button"
+						class="nozom-cart-recovery-restore">
+						${ar
+							? "استعادة السلة السابقة"
+							: "Restore Previous Cart"}
+					</button>
+
+					<button type="button"
+						class="nozom-cart-recovery-new">
+						${ar
+							? "بدء عملية بيع جديدة"
+							: "Start New Sale"}
+					</button>
+
+					<div class="nozom-cart-recovery-note">
+						${ar
+							? "بدء عملية بيع جديدة يستبعد محتويات السلة السابقة."
+							: "Starting a new sale discards the previous cart contents."}
+					</div>
+
+				</div>
+			`);
+
+			const choose = (value) => {
+				if (settled) return;
+
+				settled = true;
+				decision = value;
+
+				dialog.$wrapper
+					.find(".nozom-cart-recovery-content button")
+					.prop("disabled", true);
+
+				dialog.hide();
+			};
+
+			dialog.$wrapper.find(
+				".nozom-cart-recovery-restore"
+			).on("click", () => choose("restore"));
+
+			dialog.$wrapper.find(
+				".nozom-cart-recovery-new"
+			).on("click", () => choose("discard"));
+
+			dialog.$wrapper.one(
+				"hidden.bs.modal",
+				() => {
+					resolve(decision);
+				}
+			);
+
+			dialog.show();
+		});
+
+		if (choice === "restore") {
+			await this.restore_local_cart(snapshot);
+		} else if (choice === "discard") {
+			await this.clear_local_cart();
+		}
 	}
 
 	async restore_local_cart(snapshot) {
@@ -949,6 +1070,260 @@ erpnext.PointOfSale.Controller = class {
 		return this.cancel_current_order();
 	}
 
+	async resolve_missing_income_accounts(frm = this.frm) {
+		// NOZOM: resolve missing income accounts without recalculating
+		// or rewriting invoices, taxes, prices or payments.
+		const missing_income = () =>
+			(frm.doc.items || []).filter(
+				(row) => row.item_code && !cstr(row.income_account || "").trim()
+			);
+
+		const missing_rows = missing_income();
+		if (missing_rows.length) {
+			const requested = missing_rows.map((row) => ({
+				idx: (frm.doc.items || []).indexOf(row) + 1,
+				item_code: row.item_code,
+				row_name: row.name,
+			}));
+
+			const response = await frappe.call({
+				method: "nozom_pos.api.income_account.resolve_missing_income_accounts",
+				args: {
+					company: frm.doc.company,
+					pos_profile: frm.doc.pos_profile,
+					items: requested.map(({idx, item_code}) => ({idx, item_code})),
+				},
+				freeze: false,
+			});
+
+			if (response?.exc || !Array.isArray(response?.message)) {
+				throw new Error(__("Could not resolve Income Accounts."));
+			}
+
+			const results = response.message;
+			if (results.length !== requested.length) {
+				throw new Error(__("Income Account resolution returned incomplete data."));
+			}
+
+			// Verify all results before modifying even one row.
+			const assignments = requested.map((entry, index) => {
+				const result = results[index];
+				const row = frm.doc.items?.[entry.idx - 1];
+				if (
+					!row ||
+					row.name !== entry.row_name ||
+					row.item_code !== entry.item_code ||
+					result?.idx !== entry.idx ||
+					result?.item_code !== entry.item_code ||
+					!result?.income_account
+				) {
+					throw new Error(__("Invoice items changed during accounting preparation."));
+				}
+				return {row, account: result.income_account};
+			});
+
+			for (const {row, account} of assignments) {
+				if (!cstr(row.income_account || "").trim()) {
+					row.income_account = account;
+				}
+			}
+
+			frm.refresh_field("items");
+		}
+	}
+
+
+	clear_draft_payments(frm = this.frm) {
+		const doc = frm.doc;
+
+		if (cint(doc.docstatus) !== 0) {
+			throw new Error("Only draft invoices can be reset.");
+		}
+
+		for (const row of doc.payments || []) {
+			row.amount = 0;
+			row.base_amount = 0;
+			row.reference_no = "";
+		}
+
+		doc.paid_amount = 0;
+		doc.base_paid_amount = 0;
+		doc.change_amount = 0;
+		doc.base_change_amount = 0;
+
+		doc.outstanding_amount =
+			flt(doc.rounded_total) || flt(doc.grand_total);
+
+		frm.refresh_field("payments");
+		frm.refresh_field("paid_amount");
+		frm.refresh_field("change_amount");
+		frm.refresh_field("outstanding_amount");
+	}
+
+
+	build_draft_print_context(record = null, doc = this.frm.doc) {
+		const engine = nozom_pos.offline.print_engine;
+
+		const tx = JSON.parse(JSON.stringify(
+			engine.doc_to_tx(doc)
+		));
+
+		if (record) {
+			tx.server_name = null;
+			tx.local_receipt_no = record.local_receipt_no;
+			tx.local_uuid = record.local_uuid;
+			tx.created_at = record.created_at;
+			tx.status = "LOCAL_DRAFT";
+		}
+
+		tx.docstatus = 0;
+		tx._nozom_draft_print = true;
+
+		const payment_valid = record || (
+			Math.abs(flt(doc.paid_amount)) < 0.00001 &&
+			!(doc.payments || []).some(
+				row => Math.abs(flt(row.amount)) > 0.00001
+			)
+		);
+
+		tx.paid_amount = 0;
+		tx.change_amount = 0;
+		tx.outstanding_amount =
+			flt(tx.rounded_total) || flt(tx.grand_total);
+		tx.payments = [];
+
+		return {
+			saved: true,
+			tx,
+			payment_valid: Boolean(payment_valid),
+			name: tx.server_name || tx.local_receipt_no,
+			offline: Boolean(record),
+			settings: {
+				nozom_printing_method:
+					this.settings?.nozom_printing_method,
+				print_format: this.settings?.print_format,
+				print_format_2: this.settings?.print_format_2,
+			},
+			scope: engine.current_scope(this, tx),
+		};
+	}
+
+	show_draft_saved_dialog(result) {
+		const lang = String(
+			nozom_pos.i18n?.get?.() || frappe.boot.lang || "en"
+		);
+
+		const ar = lang.toLowerCase().startsWith("ar");
+
+		const esc = frappe.utils.escape_html;
+
+		const order_ref = esc(result?.name || "");
+
+		const kitchen_enabled = Boolean(
+			result?.settings?.print_format_2
+		);
+
+
+		const dialog = new frappe.ui.Dialog({
+			title: ar ? "تم الحفظ كمسودة" : "Saved as Draft",
+			size: "small",
+			static: true,
+			fields: [{
+				fieldtype: "HTML",
+				fieldname: "success_html",
+			}],
+			primary_action_label: ar ? "عملية بيع جديدة" : "New Sale",
+			primary_action() {
+				dialog.hide();
+			},
+		});
+
+		dialog.$wrapper.addClass("nozom-draft-success-dialog");
+
+		dialog.fields_dict.success_html.$wrapper.html(`
+			<div class="nozom-draft-success-content">
+				<div class="nozom-draft-success-icon">
+					<svg width="32" height="32" viewBox="0 0 24 24"
+						fill="none" stroke="currentColor"
+						stroke-width="3" stroke-linecap="round"
+						stroke-linejoin="round">
+						<path d="M5 12l4 4L19 6"/>
+					</svg>
+				</div>
+				<div class="nozom-draft-success-title">
+					${ar ? "تم حفظ المسودة بنجاح" : "Draft Saved Successfully"}
+
+				</div>
+
+				<div class="nozom-draft-reference">
+					${order_ref}
+				</div>
+
+				<div class="nozom-draft-print-actions">
+
+					<button type="button"
+						class="nozom-draft-print-order">
+						${ar ? "طباعة المسودة" : "Print Draft"}
+					</button>
+
+					${kitchen_enabled ? `
+						<button type="button"
+							class="nozom-draft-print-kitchen">
+							${ar ? "طباعة المطبخ" : "Print Kitchen"}
+						</button>
+					` : ""}
+
+				</div>
+			</div>
+		`);
+
+
+		let printing = false;
+
+		const run_print = async (kitchen) => {
+			if (printing) return;
+
+			printing = true;
+
+			const buttons = dialog.$wrapper.find(
+				".nozom-draft-print-actions button"
+			);
+
+			buttons.prop("disabled", true);
+
+			try {
+				const response = await nozom_pos.printing.print_document({
+					draft_print: true,
+					draft_context: result,
+					kitchen,
+					settings: result.settings,
+				});
+
+				if (!response?.ok && !response?.notified) {
+					frappe.msgprint(
+						ar ? "تعذر بدء الطباعة" : "Could not start printing"
+					);
+				}
+			} catch (e) {
+				console.error(e);
+				frappe.msgprint(e.message || __("Printing failed."));
+			} finally {
+				printing = false;
+				buttons.prop("disabled", false);
+			}
+		};
+
+		dialog.$wrapper.find(
+			".nozom-draft-print-order"
+		).on("click", () => run_print(false));
+
+		dialog.$wrapper.find(
+			".nozom-draft-print-kitchen"
+		).on("click", () => run_print(true));
+
+		dialog.show();
+	}
+
 	async save_draft_event(opts = {}) {
 		if (!opts.from_checkout && !this.$components_wrapper.is(":visible")) return;
 
@@ -962,16 +1337,19 @@ erpnext.PointOfSale.Controller = class {
 		frappe.dom.freeze(__("Saving draft..."));
 		try {
 			if (!online) {
+				this.refresh_existing_draft_date();
 				const record = await nozom_pos.offline.draft_store.save_or_update(
 					this.frm,
 					this.get_cart_persist_ctx()
 				);
 				this.frm.doc._nozom_local_draft_id = record.id;
+				const result = this.build_draft_print_context(record);
 				await this.clear_local_cart?.();
 				frappe.dom.unfreeze();
 				this.load_new_invoice_on_pos();
 				this.recent_order_list?.refresh_list?.();
-				return;
+				if (!opts.from_checkout) this.show_draft_saved_dialog(result);
+				return result;
 			}
 
 			// Online: if editing a previously synced local draft, update that server draft
@@ -1000,9 +1378,13 @@ erpnext.PointOfSale.Controller = class {
 			}
 
 
-            nozom_pos.offline.totals.prepare_for_online_save(this.frm);
+            this.refresh_existing_draft_date();
+			nozom_pos.offline.totals.prepare_for_online_save(this.frm);
 
+			await this.resolve_missing_income_accounts(this.frm);
+			this.clear_draft_payments(this.frm);
 			await this.frm.save();
+			const result = this.build_draft_print_context();
 			if (local_draft) {
 				await nozom_pos.offline.draft_store.mark_synced(
 					local_draft.id,
@@ -1015,6 +1397,8 @@ erpnext.PointOfSale.Controller = class {
 			frappe.dom.unfreeze();
 			this.load_new_invoice_on_pos();
 			this.recent_order_list?.refresh_list?.();
+			if (!opts.from_checkout) this.show_draft_saved_dialog(result);
+			return result;
 		} catch (e) {
 			frappe.dom.unfreeze();
 			console.error(e);
@@ -1338,65 +1722,7 @@ erpnext.PointOfSale.Controller = class {
 			frm.refresh_field("payments");
 		}
 
-		// NOZOM: resolve missing income accounts without recalculating
-		// or rewriting invoices, taxes, prices or payments.
-		const missing_income = () =>
-			(frm.doc.items || []).filter(
-				(row) => row.item_code && !cstr(row.income_account || "").trim()
-			);
-
-		const missing_rows = missing_income();
-		if (missing_rows.length) {
-			const requested = missing_rows.map((row) => ({
-				idx: (frm.doc.items || []).indexOf(row) + 1,
-				item_code: row.item_code,
-				row_name: row.name,
-			}));
-
-			const response = await frappe.call({
-				method: "nozom_pos.api.income_account.resolve_missing_income_accounts",
-				args: {
-					company: frm.doc.company,
-					pos_profile: frm.doc.pos_profile,
-					items: requested.map(({idx, item_code}) => ({idx, item_code})),
-				},
-				freeze: false,
-			});
-
-			if (response?.exc || !Array.isArray(response?.message)) {
-				throw new Error(__("Could not resolve Income Accounts."));
-			}
-
-			const results = response.message;
-			if (results.length !== requested.length) {
-				throw new Error(__("Income Account resolution returned incomplete data."));
-			}
-
-			// Verify all results before modifying even one row.
-			const assignments = requested.map((entry, index) => {
-				const result = results[index];
-				const row = frm.doc.items?.[entry.idx - 1];
-				if (
-					!row ||
-					row.name !== entry.row_name ||
-					row.item_code !== entry.item_code ||
-					result?.idx !== entry.idx ||
-					result?.item_code !== entry.item_code ||
-					!result?.income_account
-				) {
-					throw new Error(__("Invoice items changed during accounting preparation."));
-				}
-				return {row, account: result.income_account};
-			});
-
-			for (const {row, account} of assignments) {
-				if (!cstr(row.income_account || "").trim()) {
-					row.income_account = account;
-				}
-			}
-
-			frm.refresh_field("items");
-		}
+		await this.resolve_missing_income_accounts(frm);
 
 		// Stage 55 Finding A: prepare BEFORE hooks is insufficient — hooks / native
 		// recalculation may clear or leave required financial fields empty.
@@ -1666,7 +1992,200 @@ erpnext.PointOfSale.Controller = class {
 		return null;
 	}
 
+
+
+	install_touch_checkout_alerts() {
+		if (frappe._nozom_touch_checkout_alerts_installed) return;
+
+		frappe._nozom_touch_checkout_alerts_installed = true;
+
+		const original = frappe.show_alert?.bind(frappe);
+
+		if (!original) return;
+
+		frappe._nozom_original_show_alert = original;
+
+		frappe.show_alert = (...args) => {
+			const first = args[0];
+			let text = "";
+
+			if (typeof first === "string") {
+				text = first;
+			} else if (first && typeof first === "object") {
+				text = [
+					first.message || "",
+					first.title || "",
+					first.indicator || "",
+				].join(" ");
+			}
+
+			const normalized = String(text || "").toLowerCase();
+
+			const is_verification =
+				normalized.includes("payment outcome could not be confirmed") ||
+				normalized.includes("previous checkout attempt for this sale is still unverified") ||
+				normalized.includes("do not charge again");
+
+			if (is_verification) {
+				this.show_touch_checkout_verification_dialog(text);
+				return;
+			}
+
+			return original(...args);
+		};
+	}
+
+	show_touch_checkout_verification_dialog(message = "") {
+		const lang = String(
+			nozom_pos.i18n?.get?.() || frappe.boot.lang || "en"
+		);
+
+		const ar = lang.toLowerCase().startsWith("ar");
+
+		const dialog = new frappe.ui.Dialog({
+			title: ar ? "مراجعة حالة السداد" : "Review Payment Status",
+			size: "small",
+			static: true,
+			fields: [{
+				fieldtype: "HTML",
+				fieldname: "touch_html",
+			}],
+			primary_action_label: ar ? "الرجوع للطلب" : "Back to Order",
+			primary_action: () => dialog.hide(),
+		});
+
+		dialog.$wrapper.addClass("nozom-touch-checkout-dialog");
+
+		dialog.fields_dict.touch_html.$wrapper.html(`
+			<div class="nozom-touch-checkout-content">
+				<div class="nozom-touch-checkout-icon warning">!</div>
+
+				<div class="nozom-touch-checkout-title">
+					${ar ? "تعذر تأكيد نتيجة السداد" : "Payment Status Not Confirmed"}
+				</div>
+
+				<div class="nozom-touch-checkout-message">
+					${ar
+						? "تم حفظ عملية البيع للمراجعة. لا تقم بتحصيل المبلغ مرة أخرى قبل مراجعة حالة العملية السابقة."
+						: "The sale was preserved for verification. Do not charge the customer again until the previous attempt is reviewed."}
+				</div>
+
+				<div class="nozom-touch-checkout-submessage">
+					${ar
+						? "يمكنك الرجوع للطلب الحالي أو فتح قائمة الطلبات الأخيرة لمراجعة الحالة."
+						: "You can go back to the current order or open recent orders to review the saved attempt."}
+				</div>
+
+				<div class="nozom-touch-checkout-actions">
+					<button type="button" class="nozom-touch-action secondary nozom-touch-open-recent">
+						${ar ? "عرض الطلبات الأخيرة" : "Recent Orders"}
+					</button>
+				</div>
+			</div>
+		`);
+
+		dialog.$wrapper
+			.find(".nozom-touch-open-recent")
+			.on("click", () => {
+				dialog.hide();
+				this.toggle_recent_order?.();
+			});
+
+		dialog.show();
+	}
+
+
+	refresh_existing_draft_date() {
+		const doc = this.frm?.doc;
+
+		if (!doc || cint(doc.docstatus) !== 0) return;
+		if (cint(doc.is_return)) return;
+
+		const existing =
+			!doc.__islocal ||
+			Boolean(doc._nozom_local_draft_id);
+
+		if (!existing) return;
+
+		const today = frappe.datetime.get_today();
+
+		const now = new Date();
+
+		const time = String(
+			frappe.datetime.now_time?.() ||
+			now.toTimeString().slice(0, 8)
+		).slice(0, 8);
+
+		const old_date = cstr(
+			doc.posting_date || today
+		).slice(0, 10);
+
+		const old_due = cstr(
+			doc.due_date || old_date
+		).slice(0, 10);
+
+		const days = Math.max(
+			0,
+			Math.round(
+				(Date.parse(old_due) - Date.parse(old_date))
+				/ 86400000
+			) || 0
+		);
+
+		doc.set_posting_time = 1;
+		doc.posting_date = today;
+		doc.posting_time = time;
+
+		if (doc.due_date != null) {
+			doc.due_date = frappe.datetime.add_days(today, days);
+		}
+
+		for (const field of [
+			"set_posting_time",
+			"posting_date",
+			"posting_time",
+			"due_date"
+		]) {
+			this.frm.refresh_field(field);
+		}
+	}
+
+	prepare_existing_draft_execution() {
+		const doc = this.frm?.doc;
+
+		if (!doc || cint(doc.docstatus) !== 0) return;
+
+		if (cint(doc.is_return)) return;
+
+		const existing_draft =
+			!doc.__islocal ||
+			Boolean(doc._nozom_local_draft_id);
+
+		if (!existing_draft) return;
+
+		const opening = cstr(this.pos_opening || "").trim();
+
+		if (!opening) {
+			const error = new Error(
+				__("An active POS Opening Entry is required.")
+			);
+
+			error.nozom_application_error = true;
+			error.nozom_local_validation = true;
+
+			throw error;
+		}
+
+		// Bind the checkout identity to the execution opening,
+		// never to the opening that originally saved the draft.
+
+		doc.nozom_pos_opening_entry = opening;
+
+		this.frm.refresh_field("nozom_pos_opening_entry");
+	}
+
 	async submit_invoice_with_offline_support(opts = {}) {
+		this.install_touch_checkout_alerts();
 		const from_popup = Boolean(opts.from_checkout_popup);
 		const doc = this.frm.doc;
 		const network = window.nozom_pos?.offline?.network;
@@ -1684,6 +2203,8 @@ erpnext.PointOfSale.Controller = class {
 		this._nozom_checkout_inflight = true;
 
 		try {
+			this.refresh_existing_draft_date();
+			this.prepare_existing_draft_execution();
 			if (network?.ensure_fresh) {
 				await network.ensure_fresh();
 			}
@@ -2243,7 +2764,7 @@ erpnext.PointOfSale.Controller = class {
 				},
 				edit_order: (doctype, name) => {
 					this.toggle_recent_order();
-					frappe.run_serially([
+					return frappe.run_serially([
 						() => this.make_invoice_frm(doctype),
 						() => this.sync_draft_invoice_to_frm(doctype, name),
 						() => this.frm.refresh(name),

@@ -90,6 +90,20 @@ erpnext.PointOfSale.PastOrderSummary = class {
 	}
 
 	resolve_display_payment(doc) {
+
+		if (
+			doc &&
+			!doc._nozom_local_queue &&
+			(cint(doc.docstatus) === 0 || doc._nozom_local_draft)
+		) {
+			return {
+				key: "Unpaid",
+				label: __("Unpaid"),
+				paid: 0,
+				outstanding: this.get_invoice_total_amount(doc),
+			};
+		}
+
 		const snapshot = doc?.nozom_collection_status ? doc : null;
 		if (snapshot) {
 			const key = snapshot.nozom_collection_status;
@@ -314,6 +328,19 @@ erpnext.PointOfSale.PastOrderSummary = class {
 			this.confirm_cancel_invoice();
 		});
 
+
+		this.$summary_container.on("click", ".execute-draft-btn", () => {
+			void this.execute_selected_draft();
+		});
+
+		this.$summary_container.on("click", ".print-draft-btn", () => {
+			void this.print_selected_draft(false);
+		});
+
+		this.$summary_container.on("click", ".draft-kitchen-btn", () => {
+			void this.print_selected_draft(true);
+		});
+
 		this.$summary_container.on("click", ".edit-btn", () => {
 			if (this.doc?._nozom_local_draft) {
 				this.events.edit_local_draft?.(this.doc._nozom_local_draft_id || this.doc.name);
@@ -360,6 +387,150 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		this.$summary_container.on("click", ".add-btn, .continue-btn", () => {
 			this.open_collect_payment_dialog();
 		});
+	}
+
+
+	async execute_selected_draft() {
+		if (!this.is_actionable_draft()) return;
+		if (this._nozom_draft_action_busy) return;
+
+		const selected = this.doc;
+		const controller = this.events.get_controller?.();
+
+		if (!controller) return;
+
+		this._nozom_draft_action_busy = true;
+
+		const buttons = this.$summary_btns.find("button");
+		buttons.prop("disabled", true);
+
+		try {
+			if (selected._nozom_local_draft) {
+				const draft_id =
+					selected._nozom_local_draft_id || selected.name;
+
+				await this.events.edit_local_draft(draft_id);
+
+				if (
+					controller.frm?.doc?._nozom_local_draft_id !== draft_id
+				) {
+					throw new Error(__("Could not restore draft."));
+				}
+			} else {
+				await this.events.edit_order(
+					selected.doctype,
+					selected.name
+				);
+
+				if (
+					controller.frm?.doc?.name !== selected.name ||
+					controller.frm?.doc?.doctype !== selected.doctype
+				) {
+					throw new Error(__("Could not restore draft."));
+				}
+			}
+
+			if (
+				!controller.frm?.doc ||
+				cint(controller.frm.doc.docstatus) !== 0
+			) {
+				throw new Error(__("The document is no longer a draft."));
+			}
+
+			this.toggle_component(false);
+			this.$component.find(".no-summary-placeholder").css("display", "flex");
+			this.$summary_wrapper.css("display", "none");
+
+			// Payment UI only. Never submit automatically.
+			await controller.save_and_checkout();
+
+		} catch (e) {
+			console.error("NOZOM draft execution:", e);
+
+			frappe.msgprint(
+				e.message || __("Could not open checkout.")
+			);
+		} finally {
+			this._nozom_draft_action_busy = false;
+			buttons.prop("disabled", false);
+		}
+	}
+
+	async print_selected_draft(kitchen = false) {
+		if (!this.is_actionable_draft()) return;
+		if (this._nozom_draft_action_busy) return;
+
+		const selected = this.doc;
+		const controller = this.events.get_controller?.();
+
+		if (!controller) return;
+		if (kitchen && !this.settings?.print_format_2) return;
+
+		this._nozom_draft_action_busy = true;
+
+		const buttons = this.$summary_btns.find("button");
+		buttons.prop("disabled", true);
+
+		try {
+			let record = null;
+			let document = selected;
+
+			if (selected._nozom_local_draft) {
+				const id =
+					selected._nozom_local_draft_id || selected.name;
+
+				record = await nozom_pos.offline.draft_store.get(id);
+
+				if (!record) {
+					throw new Error(__("Local Draft not found."));
+				}
+			} else {
+				if (!nozom_pos.offline.network.is_online()) {
+					throw new Error(
+						__("Connect to verify the current draft before printing.")
+					);
+				}
+
+				document = await frappe.db.get_doc(
+					selected.doctype,
+					selected.name
+				);
+
+				if (!document || cint(document.docstatus) !== 0) {
+					throw new Error(__("The document is no longer a draft."));
+				}
+			}
+
+			if (
+				this.doc !== selected ||
+				!this.is_actionable_draft(document)
+			) {
+				throw new Error(__("The selected draft has changed."));
+			}
+
+			const context = controller.build_draft_print_context(
+				record,
+				document
+			);
+
+			const result = await nozom_pos.printing.print_document({
+				draft_print: true,
+				draft_context: context,
+				settings: context.settings,
+				kitchen,
+			});
+
+			if (!result?.ok && !result?.notified) {
+				frappe.msgprint(__("Could not start printing."));
+			}
+
+		} catch (e) {
+			console.error("NOZOM draft printing:", e);
+			frappe.msgprint(e.message || __("Printing failed."));
+		} finally {
+			this._nozom_draft_action_busy = false;
+			buttons.prop("disabled", false);
+		}
 	}
 
 	print_receipt() {
@@ -489,8 +660,30 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		map.forEach((m) => {
 			if (m.condition) {
 				m.visible_btns.forEach((b) => {
-					const class_name = b.split(" ")[0].toLowerCase();
-					const btn = __(b);
+					const draft_actions = {
+						"Execute Draft": ["execute-draft", "تنفيذ المسودة"],
+						"Edit Draft": ["edit", "تعديل المسودة"],
+						"Print Draft": ["print-draft", "طباعة المسودة"],
+						"Print Draft Kitchen": ["draft-kitchen", "طباعة المطبخ"],
+						"Delete Draft": ["delete", "حذف المسودة"],
+					};
+
+					const action = draft_actions[b];
+
+					const arabic = String(
+						nozom_pos.i18n?.get?.()
+						|| frappe.boot?.lang || "en"
+					).startsWith("ar");
+
+					const class_name = action
+						? action[0]
+						: b.split(" ")[0].toLowerCase();
+
+					const btn = action
+						? (arabic ? action[1] :
+							b === "Print Draft Kitchen" ? "Print Kitchen" : b)
+						: __(b);
+
 					const tone = this.get_action_btn_tone(class_name);
 					this.$summary_btns.append(
 						`<button type="button" class="summary-btn btn ${tone} ${class_name}-btn">${btn}</button>`
@@ -501,6 +694,10 @@ erpnext.PointOfSale.PastOrderSummary = class {
 	}
 
 	get_action_btn_tone(class_name) {
+		if (class_name === "execute-draft") return "btn-success";
+		if (class_name === "print-draft") return "btn-info";
+		if (class_name === "draft-kitchen") return "summary-btn-draft-kitchen";
+
 		if (["add", "continue"].includes(class_name)) return "btn-success";
 		if (["send"].includes(class_name)) return "btn-success summary-btn-kitchen";
 		if (["print"].includes(class_name)) return "btn-info";
@@ -594,6 +791,101 @@ erpnext.PointOfSale.PastOrderSummary = class {
 			dialog.$wrapper.on("hidden.bs.modal.nozomSupervisorAuth", () => {
 				finish(authorized_ok);
 			});
+
+			// NOZOM STAGE10H — Touch input only.
+			dialog.$wrapper.addClass("nozom-supervisor-touch");
+
+			const $password = dialog.fields_dict
+				.supervisor_password.$input;
+
+			const $field = dialog.fields_dict
+				.supervisor_password.$wrapper;
+
+			const $keypad = $("<div>", {
+				class: "nozom-supervisor-keypad",
+				dir: "ltr",
+				role: "group",
+				"aria-label": __("Numeric keypad")
+			});
+
+			const keys = [
+				"7", "8", "9",
+				"4", "5", "6",
+				"1", "2", "3",
+				"C", "0", "BACKSPACE"
+			];
+
+			keys.forEach((key) => {
+				const label = key === "BACKSPACE" ? "⌫" : key;
+				const $button = $("<button>", {
+					type: "button",
+					class: "nozom-supervisor-key",
+					"data-key": key,
+					"aria-label": key === "BACKSPACE"
+						? __("Backspace")
+						: key === "C"
+							? __("Clear")
+							: key
+				}).text(label);
+
+				$keypad.append($button);
+			});
+
+			$field.after($keypad);
+
+			$keypad.on("pointerdown", "button", (event) => {
+				event.preventDefault();
+			});
+
+			$keypad.on("click", "button", function () {
+				const key = $(this).attr("data-key");
+				const input = $password.get(0);
+
+				if (!input || input.disabled || input.readOnly) return;
+
+				if (dialog.get_primary_btn().prop("disabled")) return;
+
+				const value = String($password.val() || "");
+				const start = input.selectionStart ?? value.length;
+				const end = input.selectionEnd ?? value.length;
+
+				let next;
+				let cursor;
+
+				if (key === "C") {
+					next = "";
+					cursor = 0;
+				} else if (key === "BACKSPACE") {
+					const from = start === end
+						? Math.max(0, start - 1)
+						: start;
+					next = value.slice(0, from) + value.slice(end);
+					cursor = from;
+				} else {
+					next = value.slice(0, start)
+						+ key + value.slice(end);
+					cursor = start + key.length;
+				}
+
+				$password.val(next)
+					.trigger("input")
+					.trigger("change");
+
+				try {
+					input.setSelectionRange(cursor, cursor);
+				} catch (_) {
+					// Input selection is optional on some browsers.
+				}
+			});
+
+			dialog.$wrapper.one(
+				"hidden.bs.modal.nozomSupervisorKeypad",
+				() => {
+					$password.val("");
+					$keypad.off();
+				}
+			);
+
 			dialog.show();
 		});
 	}
@@ -676,6 +968,37 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		return __(this.get_collect_payment_btn_key(doc));
 	}
 
+
+	get_draft_action_buttons() {
+		const buttons = [
+			"Execute Draft",
+			"Edit Draft",
+			"Print Draft",
+		];
+
+		if (this.settings?.print_format_2) {
+			buttons.push("Print Draft Kitchen");
+		}
+
+		buttons.push("Delete Draft");
+
+		return buttons;
+	}
+
+	is_actionable_draft(doc = this.doc) {
+		return Boolean(
+			doc &&
+			!doc._nozom_local_queue &&
+			(
+				doc._nozom_local_draft ||
+				(
+					doc.docstatus != null &&
+					cint(doc.docstatus) === 0
+				)
+			)
+		);
+	}
+
 	get_condition_btn_map(after_submission) {
 		if (this.doc?._nozom_local_queue) {
 			return [{ condition: true, visible_btns: ["New Order"] }];
@@ -685,7 +1008,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 			return [
 				{
 					condition: true,
-					visible_btns: ["Edit Order", "Delete Order", "New Order"],
+					visible_btns: this.get_draft_action_buttons(),
 				},
 			];
 		}
@@ -717,7 +1040,7 @@ erpnext.PointOfSale.PastOrderSummary = class {
 		};
 
 		return [
-			{ condition: this.doc.docstatus === 0, visible_btns: ["Edit Order", "Delete Order"] },
+			{ condition: this.is_actionable_draft(), visible_btns: this.get_draft_action_buttons() },
 			{
 				condition: collectable,
 				visible_btns: with_cancel([

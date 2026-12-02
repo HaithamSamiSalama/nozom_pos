@@ -381,15 +381,26 @@ fixtures = [
 doc_events = {
     "POS Invoice": {
         "before_insert": "nozom_pos.api.period_opening_link.bind_new_pos_invoice",
+        "before_validate": "nozom_pos.api.period_opening_link.bind_draft_execution",
     },
     "Sales Invoice": {
         "before_insert": "nozom_pos.api.period_opening_link.bind_new_pos_invoice",
+        "before_validate": "nozom_pos.api.period_opening_link.bind_draft_execution",
     },
     "POS Closing Entry": {
         "before_submit": "nozom_pos.api.period_native_closing_guard.before_submit_pos_closing",
     },
     "POS Profile": {
         "before_insert": "nozom_pos.printing_setup.set_pos_profile_print_defaults",
-        "validate": "nozom_pos.printing_setup.validate_pos_profile_nozom_settings",
-    }
+        "validate": [
+            "nozom_pos.printing_setup.validate_pos_profile_nozom_settings",
+            "nozom_pos.api.period_cash_configuration_guard.validate_pos_profile_cash_configuration",
+        ],
+    },
+    "Mode of Payment": {
+        "validate": "nozom_pos.api.period_cash_configuration_guard.validate_mode_of_payment_cash_configuration",
+    },
+    "POS Opening Entry": {
+        "before_submit": "nozom_pos.api.period_cash_configuration_guard.validate_native_pos_opening",
+    },
 }

@@ -1076,6 +1076,9 @@ nozom_pos.checkout_popup = (() => {
 		};
 
 		try {
+			// Refresh draft date automatically.
+			controller.refresh_existing_draft_date();
+
 			await request?.with_safe_freeze?.(__("Processing payment..."), async () => {
 				if (nozom_pos.offline?.network?.ensure_fresh) {
 					await nozom_pos.offline.network.ensure_fresh();
@@ -1366,9 +1369,15 @@ nozom_pos.checkout_popup = (() => {
 
 		processing = true;
 		dialog.$wrapper.find(".nz-action").prop("disabled", true);
-		frappe.dom.freeze(__("Saving draft..."));
 		try {
-			await controller.save_draft_event?.({ from_checkout: true });
+			const saved = await controller.save_draft_event?.({ from_checkout: true });
+			if (!saved?.saved) {
+				dialog.$wrapper.find(".nz-action").prop("disabled", false);
+				return;
+			}
+			dialog.$wrapper.one("hidden.bs.modal", () => {
+				controller.show_draft_saved_dialog(saved);
+			});
 			dialog.hide();
 			nozom_pos.offline?.request?.cleanup_checkout_ui?.(dialog.$wrapper);
 		} catch (e) {

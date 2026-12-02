@@ -514,7 +514,70 @@ nozom_pos.printing = (() => {
 		}
 	}
 
+
+	async function print_saved_draft(opts) {
+		const ctx = opts.draft_context;
+		const tx = ctx?.tx;
+
+		if (!ctx?.saved || !tx?._nozom_draft_print ||
+			tx.docstatus !== 0) {
+			throw new Error("Invalid draft printing request.");
+		}
+
+		if (!ctx.payment_valid) {
+			throw new Error(__(
+				"Draft contains unexpected payment amounts."
+			));
+		}
+
+		const method = resolve_method_from_settings(
+			ctx.settings, tx
+		);
+
+		if (method === METHOD_NOZOM_PRINT) {
+			frappe.msgprint(__(
+				"Draft printing with NOZOM Print is not enabled yet."
+			));
+
+			return {
+				ok: false,
+				notified: true,
+				code: "DRAFT_AGENT_NOT_ENABLED",
+			};
+		}
+
+		const engine = nozom_pos.offline.print_engine;
+
+		const pkg = await nozom_pos.offline.print_cache
+			.get_package(ctx.scope);
+
+		if (!pkg) {
+			throw new Error(__("Print package is not ready."));
+		}
+
+		if (opts.kitchen) {
+			if (!ctx.settings.print_format_2) {
+				throw new Error(__("Kitchen Print Format is missing."));
+			}
+
+			const rendered = engine.render_html(
+				tx, pkg, { kitchen: true }
+			);
+
+			return engine.open_print_window(rendered);
+		}
+
+		return engine.open_print_window(
+			engine.render_draft_order(tx, pkg)
+		);
+	}
+
 	async function print_document(opts = {}) {
+
+		if (opts.draft_print) {
+			return print_saved_draft(opts);
+		}
+
 		// Offline / local snapshot path — never invent server printview calls.
 		if (opts.offline || opts.tx || opts.snapshot) {
 			return print_offline_snapshot(opts);

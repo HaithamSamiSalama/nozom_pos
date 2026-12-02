@@ -80,6 +80,7 @@ erpnext.PointOfSale.ItemCart = class {
 	}
 
 	refresh_i18n_labels() {
+		this.sync_return_visual_state();
 		const $root = this.$component;
 		if (!$root?.length) return;
 		const T = nozom_pos.t || __;
@@ -3311,6 +3312,7 @@ ${item_data.notes ? `
 	attach_refresh_field_event(frm) {
 		$(frm.wrapper).off("refresh-fields");
 		$(frm.wrapper).on("refresh-fields", () => {
+			this.sync_return_visual_state();
 			if (frm.doc.items.length) {
 				this.$cart_items_wrapper.html("");
 				frm.doc.items.forEach((item) => {
@@ -3321,7 +3323,62 @@ ${item_data.notes ? `
 		});
 	}
 
+
+	// NOZOM STAGE10F — Visual state only.
+	sync_return_visual_state() {
+		const doc = this.events.get_frm?.()?.doc;
+		const active = Number(doc?.is_return || 0) === 1
+			&& Number(doc?.docstatus || 0) === 0;
+
+		const $page = this.$component.closest(
+			'.page-container[data-page-route="point-of-sale"]'
+		);
+
+		this.$component.toggleClass(
+			"nozom-sales-return-mode", active
+		);
+
+		if (!$page.length) return;
+
+		const $head = $page.find(
+			".page-head .page-head-content"
+		).first();
+
+		$page.toggleClass(
+			"nozom-sales-return-mode", active
+		);
+
+		if (!$head.length) return;
+
+		let $badge = $head.children(
+			".nozom-sales-return-indicator"
+		);
+
+		if (!active) {
+			$badge.remove();
+			return;
+		}
+
+		if (!$badge.length) {
+			$badge = $("<div>", {
+				class: "nozom-sales-return-indicator",
+				role: "status"
+			}).appendTo($head);
+		}
+
+		const language = window.nozom_pos?.i18n?.get?.()
+			|| frappe.boot?.lang
+			|| "en";
+
+		$badge.text(
+			String(language).toLowerCase().startsWith("ar")
+				? "مرتجع مبيعات"
+				: "Sales Return"
+		);
+	}
+
 	load_invoice() {
+		this.sync_return_visual_state();
 		const frm = this.events.get_frm();
 
 		this.attach_refresh_field_event(frm);

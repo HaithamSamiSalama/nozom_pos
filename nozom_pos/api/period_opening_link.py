@@ -90,3 +90,118 @@ def bind_new_pos_invoice(doc, method=None):
     if len(openings) == 1:
         doc.set(FIELD, openings[0].name)
     # zero/multiple opening => unlinked and invisible under strict period filter
+
+
+def bind_draft_execution(doc, method=None):
+    """Bind an existing POS draft to its actual execution period.
+
+    Never change submitted documents.
+    Never replace historical offline execution timestamps.
+    Never reassign historical offline openings.
+    """
+    from frappe.utils import cint, cstr, now_datetime, getdate, add_days
+
+    if doc.doctype not in ("POS Invoice", "Sales Invoice"):
+        return
+
+    if cint(doc.docstatus) not in (0, 1):
+        return
+
+    if doc.flags.get("nozom_offline_sync"):
+        return
+
+    if doc.doctype == "Sales Invoice":
+        if (
+            not cint(doc.get("is_pos"))
+            or not cint(doc.get("is_created_using_pos"))
+            or cint(doc.get("is_consolidated"))
+        ):
+            return
+
+    if cint(doc.get("is_return")):
+        return
+
+    previous = doc.get_doc_before_save()
+
+    if not previous or cint(previous.docstatus) != 0:
+        return
+
+    # Draft re-save: refresh date/time without posting,
+    # collecting money, or requiring a new opening.
+    if cint(doc.docstatus) == 0:
+        execution = now_datetime()
+
+        old_posting = getdate(previous.posting_date)
+        old_due = getdate(
+            previous.due_date or previous.posting_date
+        )
+
+        credit_days = max(
+            0, (old_due - old_posting).days
+        )
+
+        doc.set("set_posting_time", 1)
+        doc.set("posting_date", execution.date())
+        doc.set("posting_time", execution.time())
+
+        if doc.meta.has_field("due_date"):
+            doc.set(
+                "due_date",
+                add_days(execution.date(), credit_days)
+            )
+
+        return
+
+
+    profile = cstr(doc.get("pos_profile")).strip()
+
+    if not profile:
+        return
+
+    if not frappe.db.has_column(doc.doctype, FIELD):
+        frappe.throw(_("POS opening linkage is not installed."))
+
+    cashier = frappe.session.user
+    company = doc.get("company")
+
+    openings = frappe.db.get_all(
+        "POS Opening Entry",
+        filters={
+            "user": cashier,
+            "pos_profile": profile,
+            "company": company,
+            "status": "Open",
+            "docstatus": 1,
+        },
+        fields=["name"],
+        limit_page_length=2,
+    )
+
+    if len(openings) != 1:
+        frappe.throw(
+            _("Exactly one active POS Opening Entry is required to execute this draft.")
+        )
+
+    opening = openings[0].name
+
+    validate_opening(
+        opening,
+        cashier,
+        profile,
+        company,
+        require_open=True,
+    )
+
+    execution = now_datetime()
+
+    old_posting = getdate(previous.posting_date)
+    old_due = getdate(previous.due_date or previous.posting_date)
+
+    credit_days = max(0, (old_due - old_posting).days)
+
+    doc.set("set_posting_time", 1)
+    doc.set("posting_date", execution.date())
+    doc.set("posting_time", execution.time())
+    doc.set("due_date", add_days(execution.date(), credit_days))
+
+    doc.set(FIELD, opening)

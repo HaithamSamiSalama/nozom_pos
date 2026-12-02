@@ -41,6 +41,7 @@ import "./offline/guards.js";
 import "./offline/notify.js";
 import "./offline/checkout_popup.js";
 import "./offline/close_period.js";
+import "./offline/closing_history.js";
 import "./offline/pwa.js";
 import "./offline/status_ui.js";
 import "./offline/index.js";

@@ -414,6 +414,10 @@ nozom_pos.offline.status_ui = (() => {
 				});
 
 			$menu.on("click", ".nozom-menu-entry", function() {
+
+                if (!$(this).hasClass("nz11-history-menu")) {
+                    nozom_pos.closing_history?.close?.();
+                }
                 close();
 
                 if ($(this).css("order") === "4") {
@@ -493,7 +497,31 @@ nozom_pos.offline.status_ui = (() => {
         );
 
 
-		const claimed = new Set();
+		// NOZOM STAGE11 CLOSING HISTORY
+
+        let $history = $panel.children(".nz11-history-menu");
+
+        if (!$history.length) {
+            $history = $('<button type="button" class="nozom-menu-entry nz11-history-menu"></button>');
+
+            $history.html('<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/></svg>');
+
+            $panel.append($history);
+
+            $history.on("click", () => {
+                nozom_pos.closing_history.open(window.cur_pos);
+            });
+        }
+
+        const historyLabel = ar
+            ? "تقارير الإقفالات السابقة"
+            : "Previous Closing Reports";
+
+        $history.attr("data-menu-label", historyLabel)
+            .attr("aria-label", historyLabel)
+            .css("order", "1");
+
+        const claimed = new Set();
 
 		const $toolbar = $head.find(
 			"button, a.btn, a.nozom-top-action-btn"
@@ -505,7 +533,7 @@ nozom_pos.offline.status_ui = (() => {
 
 		const identify = ($btn) => {
             // NOZOM EXCLUDE CONTEXTUAL CLOSE BUTTON
-            if ($btn.hasClass("nozom-close-recent-orders")) {
+            if ($btn.hasClass("nozom-close-recent-orders") || $btn.hasClass("nz11-history-menu")) {
                 return null;
             }
 
@@ -558,6 +586,12 @@ nozom_pos.offline.status_ui = (() => {
 		});
 
 
+        const $recentAnchor = $panel.find(".nozom-recent-orders-btn").first();
+
+        if ($recentAnchor.length && $recentAnchor.next()[0] !== $history[0]) {
+            $history.insertAfter($recentAnchor);
+        }
+
         const update_recent_controls = () => {
             const visible = $(".point-of-sale-app > .past-order-list")
                 .is(":visible");
@@ -579,7 +613,7 @@ nozom_pos.offline.status_ui = (() => {
                     : "Recent Orders");
 
             const $recent = $panel.find(
-                '.nozom-recent-orders-btn, [style*="order: 1"]'
+                '.nozom-recent-orders-btn'
             );
 
             $recent.attr("data-menu-label", label)
@@ -598,7 +632,21 @@ nozom_pos.offline.status_ui = (() => {
                 $close.insertAfter($menu.find(".nozom-menu-clock"));
             }
 
-            $close.prop("hidden", !visible);
+            const historyVisible = nozom_pos.closing_history?.active?.();
+
+            $close.prop("hidden", !visible && !historyVisible);
+
+            if (historyVisible) {
+                $close.attr(
+                    "aria-label",
+                    arabic ? "إغلاق تقارير الإقفالات" : "Close Closing Reports"
+                );
+            } else {
+                $close.attr(
+                    "aria-label",
+                    arabic ? "إغلاق الطلبات الأخيرة" : "Close Recent Orders"
+                );
+            }
 
             $close.find(".nozom-close-recent-label")
                 .text(arabic ? "إغلاق" : "Close");
@@ -615,6 +663,12 @@ nozom_pos.offline.status_ui = (() => {
                 $close.on("click", function(e) {
                     e.preventDefault();
                     e.stopPropagation();
+
+                    if (nozom_pos.closing_history?.active?.()) {
+                        nozom_pos.closing_history.close();
+                        requestAnimationFrame(update_recent_controls);
+                        return;
+                    }
 
                     if ($(".point-of-sale-app > .past-order-list").is(":visible")) {
                         const $original = $panel.find(

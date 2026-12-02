@@ -644,3 +644,16 @@ Offline pricing policy expired. Connect online to renew before offline selling.,
 Stock data is not ready for offline selling.,بيانات المخزون غير جاهزة للبيع دون اتصال.
 Offline stock data is missing. Connect online once to load warehouse stock before offline selling.,بيانات المخزون دون اتصال غير موجودة. اتصل مرة واحدة لتحميل مخزون المستودع قبل البيع دون اتصال.
 {0} is not a valid Phone Number,{0} ليس رقم هاتف صالحًا
+Multiple Cash payment modes are configured. Configure one cash drawer payment mode before opening the POS period.,توجد أكثر من طريقة دفع نقدية. يرجى تحديد طريقة دفع واحدة لصندوق النقدية قبل فتح فترة نقاط البيع.,
+Multiple Cash payment modes are configured. Configure one cash drawer payment mode before closing the POS period.,توجد أكثر من طريقة دفع نقدية. يرجى تحديد طريقة دفع واحدة لصندوق النقدية قبل إغلاق فترة نقاط البيع.,
+No Cash payment mode is configured for this POS Profile. Set the cash drawer Mode of Payment type to Cash.,لم يتم إعداد طريقة دفع نقدية لملف نقاط البيع. يرجى ضبط نوع طريقة دفع الصندوق إلى نقدي (Cash).,
+Opening cash allocation does not match the counted total.,الرصيد النقدي الافتتاحي المسجل لا يطابق إجمالي النقدية المدخلة.,
+POS Profile does not belong to the selected company.,ملف نقاط البيع لا يتبع الشركة المحددة.,
+Payment methods must match the POS Profile configuration.,يجب أن تتطابق طرق الدفع مع إعدادات ملف نقاط البيع.,
+A configured POS payment method is disabled.,إحدى طرق الدفع المحددة في ملف نقاط البيع غير مفعلة.,
+Direct cash total cannot be combined with denominations.,لا يمكن الجمع بين إدخال إجمالي النقدية وفئات العملات.,
+Enter a valid opening cash total with no more than two decimals.,يرجى إدخال إجمالي نقدية صحيح بمنزلتين عشريتين كحد أقصى.,
+Opening cash total is out of range.,إجمالي النقدية الافتتاحية خارج النطاق المسموح.,
+Cash Drawer Configuration,إعدادات درج النقدية
+Configure only one Cash payment mode per POS Profile. Multiple cash drawer payment modes are not supported.,يجب تحديد وسيلة دفع نقدية واحدة فقط لكل ملف نقاط بيع. لا يدعم جرد الصندوق أكثر من وسيلة دفع نقدية حالياً.
+Cash payment configuration cannot be changed while an affected POS period is open. Close the period first.,لا يمكن تغيير إعدادات الدفع النقدي أثناء وجود فترة صندوق مفتوحة متأثرة بالتغيير. يرجى إقفال الفترة أولاً.

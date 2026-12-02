@@ -162,6 +162,86 @@ def _build_payment_rows(opening, invoice_payments: list) -> list[dict]:
 	return rows
 
 
+# NOZOM STAGE09M — Display-only payment breakdown.
+def _payment_display_breakdown(invoices, payment_rows):
+	from decimal import Decimal
+
+	def amount(value):
+		result = Decimal(str(value or 0))
+		if not result.is_finite():
+			raise ValueError("Invalid payment amount")
+		return result
+
+	try:
+		sales_invoices = [
+			d for d in invoices
+			if not cint(d.get("is_return") or 0)
+		]
+		return_invoices = [
+			d for d in invoices
+			if cint(d.get("is_return") or 0)
+		]
+
+		sales_map = {}
+		refund_map = {}
+
+		for p in get_payments(sales_invoices) if sales_invoices else []:
+			mode = p.get("mode_of_payment")
+			value = amount(p.get("amount"))
+
+			if not mode or value < 0:
+				return {"available": False, "rows": []}
+
+			sales_map[mode] = sales_map.get(mode, Decimal(0)) + value
+
+		for p in get_payments(return_invoices) if return_invoices else []:
+			mode = p.get("mode_of_payment")
+			value = amount(p.get("amount"))
+
+			if not mode or value > 0:
+				return {"available": False, "rows": []}
+
+			refund_map[mode] = refund_map.get(mode, Decimal(0)) - value
+
+		known_modes = {
+			r["mode_of_payment"] for r in payment_rows
+		}
+
+		if not (set(sales_map) | set(refund_map)).issubset(known_modes):
+			return {"available": False, "rows": []}
+
+		result = []
+
+		for row in payment_rows:
+			mode = row["mode_of_payment"]
+			sales = sales_map.get(mode, Decimal(0))
+			refunds = refund_map.get(mode, Decimal(0))
+			native = amount(row.get("sales_amount"))
+
+			# Never change the native financial totals.
+			if abs(sales - refunds - native) > Decimal("0.000001"):
+				return {"available": False, "rows": []}
+
+			result.append({
+				"mode_of_payment": mode,
+				"sales_receipts": float(sales),
+				"refund_amount": float(refunds),
+				"net_amount": float(native),
+			})
+
+		return {
+			"available": True,
+			"rows": result,
+			"sales_total": sum(r["sales_receipts"] for r in result),
+			"refund_total": sum(r["refund_amount"] for r in result),
+		}
+
+	except (ValueError, ArithmeticError, TypeError):
+		return {"available": False, "rows": []}
+
+
+
+
 def _sales_summary(invoices: list) -> dict:
 	gross = 0.0
 	returns = 0.0
@@ -170,6 +250,10 @@ def _sales_summary(invoices: list) -> dict:
 	taxes = 0.0
 	qty = 0.0
 	discount = 0.0
+	# NOZOM STAGE09J
+	sales_detail = dict(count=0, gross=0.0, discount=0.0,
+		net=0.0, taxes=0.0, total=0.0)
+	returns_detail = dict(sales_detail)
 
 	names = [d.get("name") for d in invoices if d.get("name")]
 	extra = {}
@@ -200,6 +284,14 @@ def _sales_summary(invoices: list) -> dict:
 		if ex:
 			discount += flt(ex.discount_amount)
 
+		detail = returns_detail if is_ret else sales_detail
+		detail["count"] += 1
+		detail["gross"] += gt
+		detail["discount"] += flt(ex.discount_amount) if ex else 0.0
+		detail["net"] += nt
+		detail["taxes"] += tt
+		detail["total"] += gt
+
 	paid_amount = 0.0
 	outstanding = 0.0
 	if names:
@@ -222,6 +314,10 @@ def _sales_summary(invoices: list) -> dict:
 		"total_quantity": qty,
 		"paid": paid_amount,
 		"outstanding": outstanding,
+		"sales_detail": sales_detail,
+		"returns_detail": {
+			k: abs(v) for k, v in returns_detail.items()
+		},
 	}
 
 
@@ -425,7 +521,7 @@ def _read_opening_denominations(opening) -> dict:
 	total = flt(total) if total is not None else None
 
 	# Treat empty/zero-only stored payload without rows as unavailable
-	if not dens and (total is None or abs(flt(total)) < 0.0000001):
+	if not dens and (total is None or (abs(flt(total)) < 0.0000001 and parsed.get("count_mode") != "direct")):
 		return empty
 
 	return {
@@ -531,6 +627,17 @@ def _prepare_closing_doc(
 		closing.total_taxes_and_charges += flt(tax)
 
 	payment_rows = _build_payment_rows(opening, payments)
+
+	# Shared server-derived monetary normalization.
+	# Runs before independently supplied cashier counts.
+	from nozom_pos.api.period_money_precision import normalize_payment_rows
+	currency_precision = int(
+		frappe.db.get_default("currency_precision") or 2
+	)
+	payment_rows = normalize_payment_rows(
+		payment_rows, precision=currency_precision
+	)
+
 	closing_amounts = dict(closing_amounts or {})
 
 	# Apply cash actual from denomination count ONLY when a real payload was provided.
@@ -538,6 +645,18 @@ def _prepare_closing_doc(
 	# payment_reconciliation closing amounts (or expected) untouched.
 	denom_rows, denom_total, has_denom_input = _normalize_denoms(cash_denominations)
 	cash_modes = [r["mode_of_payment"] for r in payment_rows if r.get("type") == "Cash"]
+	if has_denom_input:
+		if not cash_modes and denom_total > 0:
+			frappe.throw(_(
+				"No Cash payment mode is configured for this POS Profile. "
+				"Set the cash drawer Mode of Payment type to Cash."
+			))
+		if len(cash_modes) > 1:
+			frappe.throw(_(
+				"Multiple Cash payment modes are configured. "
+				"Configure one cash drawer payment mode before closing the POS period."
+			))
+
 	if has_denom_input and cash_modes:
 		primary = cash_modes[0]
 		# Prefer explicit reconciliation for primary if present; else use counted total
@@ -558,7 +677,11 @@ def _prepare_closing_doc(
 			row["closing_amount"] = flt(closing_amounts[mode])
 		else:
 			row["closing_amount"] = flt(row["expected_amount"])
-		row["difference"] = flt(row["closing_amount"]) - flt(row["expected_amount"])
+		from nozom_pos.api.period_money_precision import exact_payment_difference
+		row["difference"] = exact_payment_difference(
+			row["closing_amount"],
+			row["expected_amount"],
+		)
 
 	taxes = [{"account_head": tx.account_head, "amount": tx.tax_amount} for tx in (taxes_data or [])]
 
@@ -613,6 +736,20 @@ def get_closing_preview(pos_opening_entry: str):
 			title=_("POS Closing Failed"),
 		)
 
+	# Remove binary float noise before cashflow serialization.
+	from nozom_pos.api.period_money_precision import normalize_payment_rows
+
+	currency_precision = int(
+		frappe.db.get_default("currency_precision") or 2
+	)
+
+	if currency_precision not in (2, 3):
+		raise ValueError("UNSUPPORTED_MONETARY_PRECISION")
+
+	payment_rows = normalize_payment_rows(
+		payment_rows, precision=currency_precision
+	)
+
 	session = normalize_opening_session(opening)
 	invoices = data.get("invoices") or []
 	names = [d.name if not isinstance(d, dict) else d.get("name") for d in invoices]
@@ -623,6 +760,8 @@ def get_closing_preview(pos_opening_entry: str):
 
 	cash_rows = [r for r in payment_rows if r.get("type") == "Cash"]
 	cash_opening = session["opening_cash_total"]
+	cash_sales = 0.0
+	cash_expected = cash_opening
 	if cash_rows:
 		# Prefer live payment_rows sum (includes sales) for expected/sales
 		cash_opening = sum(flt(r["opening_amount"]) for r in cash_rows)
@@ -673,7 +812,12 @@ def get_closing_preview(pos_opening_entry: str):
 	# Informational proposal only. Never mutate ERPNext's closing/payment rows.
 	from nozom_pos.api.period_drawer_plan import build_drawer_plan
 	preview["prior_period_drawer_plan"] = build_drawer_plan(
-		payment_rows=payment_rows, cashflow=preview["prior_period_cashflow"]
+		payment_rows=payment_rows,
+		cashflow=preview["prior_period_cashflow"],
+		precision=currency_precision,
+	)
+	preview["payment_display_breakdown"] = _payment_display_breakdown(
+		invoices, payment_rows
 	)
 	return preview
 
@@ -966,6 +1110,59 @@ def _parse_denominations(cash_denominations):
 	return cash_denominations
 
 
+# NOZOM STAGE11I REPORT SNAPSHOT
+
+def _build_closing_report_snapshot(prepared, opening, data, payment_rows):
+    """Capture server-derived display metadata; no native accounting mutation."""
+    invoices = data.get("invoices") or []
+    sales = _sales_summary(invoices)
+    split = _payment_display_breakdown(invoices, payment_rows)
+    original = {r.get("mode_of_payment"): r for r in payment_rows}
+    final = {r.mode_of_payment: r for r in prepared.payment_reconciliation or []}
+    cash_modes = {r.get("mode_of_payment") for r in payment_rows if r.get("type") == "Cash"}
+    prior_rows = []
+    available = set(original) == set(final) and len(original) == len(payment_rows) and len(final) == len(prepared.payment_reconciliation or [])
+    if available:
+        for mode, row in final.items():
+            prior = flt(row.expected_amount) - flt(original[mode].get("expected_amount"))
+            if prior < -0.000001:
+                available = False
+                break
+            prior_rows.append({"mode_of_payment": mode, "prior_period_collections": round(prior, 2)})
+    opening_cash = sum(flt(r.opening_amount) for m,r in final.items() if m in cash_modes)
+    expected = sum(flt(r.expected_amount) for m,r in final.items() if m in cash_modes)
+    actual = sum(flt(r.closing_amount) for m,r in final.items() if m in cash_modes)
+    return {
+        "version": 1,
+        "currency": frappe.get_cached_value("Company", opening.company, "default_currency"),
+        "sales": {"sales_detail": sales.get("sales_detail"), "returns_detail": sales.get("returns_detail"), "grand_total": sales.get("grand_total")},
+        "payment_display_breakdown": split,
+        "prior_period_cashflow": {
+            "ready_for_closing_reconciliation": available,
+            "prior_period_collections": sum(r["prior_period_collections"] for r in prior_rows) if available else None,
+            "by_mode": prior_rows if available else [],
+        },
+        "cash": {
+            "opening_cash": round(opening_cash, 2),
+            "cash_revenue": round(expected-opening_cash, 2),
+            "expected_cash": round(expected, 2),
+            "actual_cash": round(actual, 2),
+            "difference": round(actual-expected, 2),
+        },
+    }
+
+
+def _attach_closing_report_snapshot(prepared, opening, data, payment_rows):
+    if not frappe.get_meta("POS Closing Entry").has_field("nozom_cash_denomination_json"):
+        return
+    raw = prepared.get("nozom_cash_denomination_json")
+    payload = json.loads(raw) if raw else {}
+    if not isinstance(payload, dict):
+        raise ValueError("INVALID_CLOSING_DENOMINATION_PAYLOAD")
+    payload["report_snapshot"] = _build_closing_report_snapshot(prepared, opening, data, payment_rows)
+    prepared.nozom_cash_denomination_json = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+
+
 def _submit_existing_or_new(
 	pos_opening_entry: str,
 	closing_amounts: dict,
@@ -1030,6 +1227,8 @@ def _submit_existing_or_new(
 		from nozom_pos.api.period_prior_closing_runtime import strict_match_native_rows
 		prepared.set("payment_reconciliation", prior_reconciliation)
 		strict_match_native_rows(prepared, prior_reconciliation)
+
+	_attach_closing_report_snapshot(prepared, opening, _data, payment_rows)
 
 	if action == "retry_draft":
 		closing = frappe.get_doc("POS Closing Entry", _row_get(choice.get("closing"), "name"))
@@ -1235,14 +1434,22 @@ def get_closing_report_data(closing_entry: str):
 	"""Load saved closing + denomination breakdown for reprint."""
 	frappe.has_permission("POS Closing Entry", "read", throw=True)
 	doc = frappe.get_doc("POS Closing Entry", closing_entry)
+	doc.check_permission("read")
 	denoms = []
+	report_snapshot = None
 	actual = 0.0
+	actual_available = False
 	raw = getattr(doc, "nozom_cash_denomination_json", None) or ""
 	if raw:
 		try:
 			parsed = json.loads(raw)
+			candidate = parsed.get("report_snapshot")
+			if isinstance(candidate, dict) and candidate.get("version") == 1:
+				report_snapshot = candidate
 			denoms = parsed.get("denominations") or []
-			actual = flt(parsed.get("total"))
+			if parsed.get("total") is not None:
+				actual = flt(parsed.get("total"))
+				actual_available = True
 		except Exception:
 			denoms = []
 
@@ -1252,6 +1459,7 @@ def get_closing_report_data(closing_entry: str):
 		payments.append(
 			{
 				"mode_of_payment": r.mode_of_payment,
+				"type": frappe.db.get_value("Mode of Payment", r.mode_of_payment, "type"),
 				"opening_amount": flt(r.opening_amount),
 				"expected_amount": flt(r.expected_amount),
 				"closing_amount": flt(r.closing_amount),
@@ -1269,14 +1477,14 @@ def get_closing_report_data(closing_entry: str):
 		for r in (doc.payment_reconciliation or [])
 		if frappe.db.get_value("Mode of Payment", r.mode_of_payment, "type") == "Cash"
 	)
-	if not actual:
+	if not actual_available:
 		actual = sum(
 			flt(r.closing_amount)
 			for r in (doc.payment_reconciliation or [])
 			if frappe.db.get_value("Mode of Payment", r.mode_of_payment, "type") == "Cash"
 		)
 
-	return {
+	report = {
 		"name": doc.name,
 		"company": doc.company,
 		"pos_profile": doc.pos_profile,
@@ -1298,7 +1506,17 @@ def get_closing_report_data(closing_entry: str):
 		},
 		"currency": currency,
 		"status": doc.status,
+		"report_snapshot": report_snapshot,
+		"total_taxes_and_charges": flt(doc.total_taxes_and_charges),
 	}
+
+	# NOZOM STAGE11L2 — Historical report recovery.
+	# A saved original snapshot always takes priority.
+	if report.get("report_snapshot") is None:
+		from nozom_pos.api.closing_report_recovery import recover_report
+		report["report_snapshot"] = recover_report(doc, report)
+
+	return report
 
 
 @frappe.whitelist()
@@ -1413,7 +1631,7 @@ def submit_opening_entry(
 	if direct_mode:
 		if _has_denom:
 			frappe.throw(_("Direct cash total cannot be combined with denominations."))
-		raw = str(direct_cash_amount or "").strip()
+		raw = str(direct_cash_amount if direct_cash_amount is not None else "").strip()
 		if not re.fullmatch(r"\d+(?:\.\d{1,2})?", raw):
 			frappe.throw(_("Enter a valid opening cash total with no more than two decimals."))
 		try:
@@ -1426,17 +1644,49 @@ def submit_opening_entry(
 		denom_rows = []
 
 	# Build payment balances — Cash MOP opening = denomination total
+	# NOZOM STAGE07 CASH INTEGRITY
+	profile = frappe.get_cached_doc("POS Profile", pos_profile)
+	if profile.company != company:
+		frappe.throw(_("POS Profile does not belong to the selected company."))
+
+	configured_modes = [
+		p.mode_of_payment for p in profile.payments or []
+		if p.mode_of_payment
+	]
+
 	payments = list(balance_details or [])
 	if not payments:
-		profile = frappe.get_cached_doc("POS Profile", pos_profile)
-		for pay in profile.payments or []:
-			payments.append({"mode_of_payment": pay.mode_of_payment, "opening_amount": 0})
+		payments = [
+			{"mode_of_payment": mode, "opening_amount": 0}
+			for mode in configured_modes
+		]
+
+	submitted_modes = [p.get("mode_of_payment") for p in payments]
+
+	if (
+		len(submitted_modes) != len(set(submitted_modes))
+		or set(submitted_modes) != set(configured_modes)
+	):
+		frappe.throw(_("Payment methods must match the POS Profile configuration."))
+
+	for mode in submitted_modes:
+		if not frappe.db.get_value("Mode of Payment", mode, "enabled"):
+			frappe.throw(_("A configured POS payment method is disabled."))
 
 	mop_types = _mop_types([p.get("mode_of_payment") for p in payments if p.get("mode_of_payment")])
 	cash_modes = [m for m, t in mop_types.items() if t == "Cash"]
+	# NOZOM STAGE05 CASH VALIDATION
+	if len(cash_modes) > 1:
+		frappe.throw(_(
+			"Multiple Cash payment modes are configured. "
+			"Configure one cash drawer payment mode before opening the POS period."
+		))
 	primary_cash = cash_modes[0] if cash_modes else None
-	if direct_mode and not primary_cash:
-		frappe.throw(_("Direct cash total requires a Cash mode of payment."))
+	if not primary_cash and (direct_mode or denom_total > 0):
+		frappe.throw(_(
+			"No Cash payment mode is configured for this POS Profile. "
+			"Set the cash drawer Mode of Payment type to Cash."
+		))
 
 	normalized = []
 	seen = set()
@@ -1446,7 +1696,7 @@ def submit_opening_entry(
 			continue
 		seen.add(mode)
 		opening_amt = flt(row.get("opening_amount"))
-		if primary_cash and mode == primary_cash:
+		if primary_cash and mode == primary_cash and (direct_mode or _has_denom):
 			opening_amt = denom_total
 		elif mop_types.get(mode) == "Cash" and mode != primary_cash:
 			opening_amt = flt(row.get("opening_amount") or 0)
@@ -1465,6 +1715,15 @@ def submit_opening_entry(
 			"company": company,
 		}
 	)
+	# Verify counted cash was allocated before saving.
+	if primary_cash and (direct_mode or _has_denom):
+		allocated = sum(
+			flt(row.get("opening_amount"))
+			for row in normalized
+			if row.get("mode_of_payment") == primary_cash
+		)
+		if abs(allocated - denom_total) > 0.000001:
+			frappe.throw(_("Opening cash allocation does not match the counted total."))
 	doc.set("balance_details", normalized)
 
 	if frappe.get_meta("POS Opening Entry").has_field("nozom_cash_denomination_json"):

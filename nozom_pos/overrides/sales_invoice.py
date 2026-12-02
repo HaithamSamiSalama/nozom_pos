@@ -1189,7 +1189,45 @@ class SalesInvoice(ERPNextSalesInvoice):
 
 		self.invoice_type_in_pos = frappe.db.get_single_value("POS Settings", "invoice_type")
 		if self.invoice_type_in_pos == "POS Invoice" and not self.is_return:
-			frappe.throw(_("Transactions using Sales Invoice in POS are disabled."))
+			# NOZOM: Existing POS drafts remain executable even
+			# when the configured invoice type has changed.
+			previous = None
+
+			if self.name and not self.is_new():
+				previous = frappe.db.get_value(
+					"Sales Invoice",
+					self.name,
+					[
+						"docstatus",
+						"is_pos",
+						"is_created_using_pos",
+						"is_consolidated",
+						"is_return",
+						"company",
+						"pos_profile",
+					],
+					as_dict=True,
+				)
+
+			existing_pos_draft = bool(
+				previous
+				and cint(previous.docstatus) == 0
+				and cint(self.docstatus) in (0, 1)
+				and cint(previous.is_pos)
+				and cint(previous.is_created_using_pos)
+				and not cint(previous.is_consolidated)
+				and not cint(previous.is_return)
+				and cint(self.get("is_pos"))
+				and cint(self.get("is_created_using_pos"))
+				and not cint(self.get("is_consolidated"))
+				and previous.company == self.company
+				and previous.pos_profile == self.pos_profile
+			)
+
+			if not existing_pos_draft:
+				frappe.throw(
+					_("Transactions using Sales Invoice in POS are disabled.")
+				)
 
 		self.validate_pos_opening_entry()
 

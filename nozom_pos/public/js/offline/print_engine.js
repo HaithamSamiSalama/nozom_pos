@@ -380,6 +380,226 @@ nozom_pos.offline.print_engine = (() => {
 		};
 	}
 
+
+	function render_draft_order(tx, pkg) {
+		if (!tx?._nozom_draft_print || tx.docstatus !== 0) {
+			throw new Error("Invalid draft print snapshot.");
+		}
+
+		const p = pkg.prepared || {};
+		const currency = tx.currency || p.currency || "";
+		const ar = String(p.language || "").startsWith("ar");
+		const label = (a, b) => ar ? a : b;
+		const money = value => esc(
+			money_fmt(value, currency, p.currency_precision)
+		);
+
+		const total =
+			flt(tx.rounded_total) || flt(tx.grand_total);
+
+		const ref = tx.server_name || tx.local_receipt_no || "";
+
+		const posting = local_posting_parts(tx, p);
+
+		const row = (name, value) =>
+			`<div class="total-row">
+				<span>${esc(name)}</span>
+				<strong dir="ltr">${value}</strong>
+			</div>`;
+
+		const textline = (name, value) => value
+			? `<div><b>${esc(name)}:</b> ${esc(value)}</div>`
+			: "";
+
+		const items = (tx.items || []).map(item => `
+			<tr>
+				<td>
+					<strong>${esc(item.item_name || item.item_code)}</strong>
+					<div class="small">${esc(item.item_code || "")}</div>
+
+					${item.notes ? `<div>${esc(item.notes)}</div>` : ""}
+
+					${flt(item.discount_percentage)
+						? `<div class="small">${label("خصم", "Discount")}: ${
+							esc(item.discount_percentage)
+						}%</div>`
+						: ""}
+				</td>
+
+				<td>${esc(item.qty)}<div class="small">${
+					esc(item.uom || "")
+				}</div></td>
+
+				<td dir="ltr">${money(item.rate)}</td>
+
+				<td dir="ltr">${money(
+					item.amount != null
+						? item.amount
+						: flt(item.qty) * flt(item.rate)
+				)}</td>
+			</tr>
+		`).join("");
+
+		const taxes = (tx.taxes || []).map(t =>
+			row(
+				`${t.description || t.account_head || "VAT"}${
+					t.rate != null ? " (" + t.rate + "%)" : ""
+				}`,
+				money(
+					t.tax_amount_after_discount_amount ??
+					t.tax_amount
+				)
+			)
+		).join("");
+
+		const address = String(
+			tx.address_display || tx.shipping_address || ""
+		).replace(/<br\s*\/?>/gi, "\n")
+		 .replace(/<[^>]+>/g, "");
+
+		const logo = String(p.print_logo_data_uri || "");
+
+		const logo_html = /^data:image\/(png|jpeg|gif|webp);base64,/i
+			.test(logo)
+			? `<img class="logo" src="${esc(logo)}">`
+			: "";
+
+		return {
+			title: "ORDER",
+			role: "draft_order",
+			print_format: "NOZOM Draft Order",
+			html: `<!DOCTYPE html>
+			<html lang="${ar ? "ar" : "en"}"
+				dir="${ar ? "rtl" : "ltr"}">
+			<head>
+				<meta charset="UTF-8">
+				<title>ORDER — DRAFT</title>
+				<style>
+					@page { margin: 3mm; }
+					body {
+						font-family: Arial, Tahoma, sans-serif;
+						font-size: 12px;
+						color: #111;
+						max-width: 76mm;
+						margin: 0 auto;
+						padding: 2mm;
+					}
+					h1,h2,p { margin: 5px 0; }
+					.center { text-align: center; }
+					.logo { max-width: 90%; max-height: 60px; }
+					.draft {
+						border: 2px solid #111;
+						font-size: 20px;
+						font-weight: bold;
+						padding: 7px;
+						margin: 10px 0;
+					}
+					hr { border: 0; border-top: 1px dashed #555; }
+					table { width: 100%; border-collapse: collapse; }
+					td,th {
+						padding: 5px 2px;
+						border-bottom: 1px solid #ddd;
+						text-align: center;
+					}
+					td:first-child {
+						text-align: start;
+					}
+					.small { font-size: 10px; }
+					.total-row {
+						display: flex;
+						justify-content: space-between;
+						gap: 8px;
+						padding: 3px 0;
+					}
+					.grand {
+						font-size: 15px;
+						border-top: 1px solid #111;
+						border-bottom: 1px solid #111;
+					}
+					.address { white-space: pre-line; }
+				</style>
+			</head>
+			<body>
+
+				<div class="center">
+					${logo_html}
+					<h2>${esc(tx.company || p.company_name)}</h2>
+
+					${textline("TRN", p.company_tax_id)}
+
+					<h1>${label("طلب", "ORDER")}</h1>
+
+					<div class="draft">DRAFT — مسودة</div>
+
+					<strong dir="ltr">${esc(ref)}</strong>
+
+					<p>${esc(posting.display)}</p>
+				</div>
+
+				<hr>
+
+				${textline(label("رقم الطلب", "Order No."),
+					tx.nozom_order_number)}
+
+				${textline(label("العميل", "Customer"),
+					tx.customer_name || tx.customer)}
+
+				${textline(label("الرقم الضريبي للعميل", "Customer TRN"),
+					tx.tax_id)}
+
+				${textline(label("الكاشير", "Cashier"),
+					p.cashier_display_name || tx.owner)}
+
+				${textline(label("الهاتف", "Phone"),
+					tx.nozom_customer_phone_snapshot || tx.contact_mobile)}
+
+				<div class="address">${esc(address)}</div>
+
+				<hr>
+
+				<table>
+					<thead>
+						<tr>
+							<th>${label("الصنف", "Item")}</th>
+							<th>${label("الكمية", "Qty")}</th>
+							<th>${label("السعر", "Rate")}</th>
+							<th>${label("المبلغ", "Amount")}</th>
+						</tr>
+					</thead>
+					<tbody>${items}</tbody>
+				</table>
+
+				<hr>
+
+				${row(label("الصافي", "Net Total"), money(tx.net_total))}
+
+				${flt(tx.discount_amount)
+					? row(label("الخصم", "Discount"), money(tx.discount_amount))
+					: ""}
+
+				${taxes}
+
+				<div class="grand">
+					${row(label("الإجمالي", "Grand Total"), money(total))}
+				</div>
+
+				${row(label("المدفوع", "Paid"), money(0))}
+
+				${row(label("المتبقي", "Outstanding"), money(total))}
+
+				<hr>
+
+				${textline(label("الملاحظات", "Order Notes"), tx.order_notes)}
+
+				<div class="center draft">
+					${label("غير مسدد", "UNPAID")}
+				</div>
+
+			</body>
+			</html>`,
+		};
+	}
+
 	function render_html(tx, pkg, { kitchen = false } = {}) {
 		if (!pkg) {
 			const err = new Error(__("Print package is not ready."));
@@ -586,6 +806,7 @@ nozom_pos.offline.print_engine = (() => {
 		build_doc_context,
 		doc_to_tx,
 		render_html,
+		render_draft_order,
 		validate_render,
 		print_snapshot,
 		open_print_window,

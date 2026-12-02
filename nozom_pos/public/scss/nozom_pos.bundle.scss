@@ -8640,3 +8640,1025 @@ body.nozom-pos-page-active .point-of-sale-app {
 }
 
 /* rtl:end:ignore */
+
+/* NOZOM STAGE10F SALES RETURN INDICATOR */
+
+.page-container[data-page-route="point-of-sale"]
+.nozom-sales-return-indicator {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    position: absolute !important;
+    left: 50% !important;
+    top: 50% !important;
+    transform: translate(-50%, -50%);
+    width: max-content;
+    min-width: 125px;
+    min-height: 32px;
+    padding: 4px 18px;
+    border: 1.5px solid #dc2626 !important;
+    border-radius: 7px;
+    background: #fff5f5 !important;
+    color: #dc2626 !important;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.3;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 5;
+}
+
+.page-container[data-page-route="point-of-sale"]
+.nozom-sales-return-mode {
+    --nozom-return-color: #dc2626;
+}
+
+.page-container[data-page-route="point-of-sale"].nozom-sales-return-mode
+.page-head .page-head-content {
+    position: relative !important;
+}
+
+/* Cart item names, quantities, prices and notes. */
+
+.nozom-sales-return-mode
+.cart-items-section .cart-item-wrapper,
+
+.nozom-sales-return-mode
+.cart-items-section .cart-item-wrapper * {
+    color: #dc2626 !important;
+}
+
+/* Invoice totals. */
+
+.nozom-sales-return-mode
+.cart-totals-section .cart-totals-card,
+
+.nozom-sales-return-mode
+.cart-totals-section .cart-totals-card *,
+
+.nozom-sales-return-mode
+.numpad-totals,
+
+.nozom-sales-return-mode
+.numpad-totals * {
+    color: #dc2626 !important;
+}
+
+@media (max-width: 850px) {
+    .page-container[data-page-route="point-of-sale"]
+    .nozom-sales-return-indicator {
+        min-width: 95px;
+        padding: 3px 8px;
+        font-size: 12px;
+    }
+}
+
+/* END NOZOM STAGE10F */
+
+/* NOZOM STAGE10H SUPERVISOR TOUCH KEYPAD */
+
+.nozom-supervisor-touch .modal-dialog {
+    width: calc(100% - 24px) !important;
+    max-width: 420px !important;
+    margin: 24px auto !important;
+}
+
+.nozom-supervisor-touch .modal-content {
+    border-radius: 14px !important;
+    overflow: hidden;
+}
+
+.nozom-supervisor-touch .modal-header {
+    padding: 15px 18px !important;
+    align-items: center !important;
+}
+
+.nozom-supervisor-touch .modal-title {
+    font-size: 19px !important;
+    font-weight: 700 !important;
+}
+
+.nozom-supervisor-touch .modal-body {
+    padding: 16px !important;
+}
+
+.nozom-supervisor-touch .alert {
+    padding: 12px !important;
+    border-radius: 8px !important;
+    text-align: center !important;
+    font-size: 14px !important;
+}
+
+.nozom-supervisor-touch
+[data-fieldname="supervisor_password"] {
+    margin-top: 12px !important;
+    margin-bottom: 10px !important;
+}
+
+.nozom-supervisor-touch
+[data-fieldname="supervisor_password"] .control-label {
+    font-size: 14px !important;
+    font-weight: 600 !important;
+}
+
+.nozom-supervisor-touch
+[data-fieldname="supervisor_password"] input {
+    height: 50px !important;
+    min-height: 50px !important;
+    font-size: 24px !important;
+    text-align: center !important;
+    border-radius: 8px !important;
+    letter-spacing: 3px;
+    direction: ltr !important;
+}
+
+.nozom-supervisor-touch .nozom-supervisor-keypad {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding: 6px;
+    border: 1px solid #d5d8dc;
+    border-radius: 10px;
+    background: #f7f8fa;
+    margin: 6px 0 4px;
+}
+
+.nozom-supervisor-touch .nozom-supervisor-key {
+    min-height: 49px;
+    height: 49px;
+    border: 0 !important;
+    border-radius: 7px !important;
+    background: #4d4d4d !important;
+    color: #fff !important;
+    font-size: 23px !important;
+    font-weight: 700 !important;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.nozom-supervisor-touch .nozom-supervisor-key:active {
+    background: #292929 !important;
+    transform: scale(.97);
+}
+
+.nozom-supervisor-touch
+.nozom-supervisor-key[data-key="C"] {
+    background: #bf3b0d !important;
+}
+
+.nozom-supervisor-touch
+.nozom-supervisor-key[data-key="BACKSPACE"] {
+    background: #64748b !important;
+}
+
+.nozom-supervisor-touch .modal-footer {
+    padding: 12px 16px !important;
+    gap: 8px !important;
+    display: flex !important;
+    justify-content: stretch !important;
+}
+
+.nozom-supervisor-touch .modal-footer .standard-actions {
+    display: flex !important;
+    flex: 1 1 auto !important;
+    width: 100% !important;
+    gap: 8px !important;
+}
+
+.nozom-supervisor-touch .modal-footer .btn {
+    flex: 1 1 0 !important;
+    min-height: 48px !important;
+    border-radius: 8px !important;
+    font-size: 16px !important;
+    font-weight: 700 !important;
+    margin: 0 !important;
+}
+
+.nozom-supervisor-touch .modal-footer .btn-primary {
+    background: #c92330 !important;
+    border-color: #c92330 !important;
+    color: #ffffff !important;
+}
+
+.nozom-supervisor-touch .modal-footer .btn-secondary {
+    background: #687383 !important;
+    border-color: #687383 !important;
+    color: #ffffff !important;
+}
+
+@media (max-height: 700px) {
+    .nozom-supervisor-touch .modal-dialog {
+        margin: 8px auto !important;
+    }
+
+    .nozom-supervisor-touch .modal-body {
+        padding: 10px !important;
+    }
+
+    .nozom-supervisor-touch .nozom-supervisor-key {
+        min-height: 44px;
+        height: 44px;
+    }
+}
+
+/* END NOZOM STAGE10H */
+
+/* NOZOM STAGE10I SUPERVISOR FOOTER */
+
+.nozom-supervisor-touch .modal-footer {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    justify-content: stretch !important;
+    padding: 10px 16px 16px !important;
+    gap: 8px !important;
+}
+
+.nozom-supervisor-touch .modal-footer .standard-actions,
+.nozom-supervisor-touch .modal-footer .custom-actions,
+.nozom-supervisor-touch .modal-footer .modal-actions {
+    display: flex !important;
+    flex: 1 1 100% !important;
+    width: 100% !important;
+    gap: 8px !important;
+    margin: 0 !important;
+}
+
+.nozom-supervisor-touch .modal-footer .custom-actions:empty {
+    display: none !important;
+}
+
+.nozom-supervisor-touch .modal-footer button.btn-primary,
+.nozom-supervisor-touch .modal-footer button.btn-secondary,
+.nozom-supervisor-touch .modal-footer button.btn-modal-primary,
+.nozom-supervisor-touch .modal-footer button.btn-modal-secondary {
+    flex: 1 1 0 !important;
+    width: 0 !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    height: 50px !important;
+    min-height: 50px !important;
+    padding: 8px 12px !important;
+    font-size: 17px !important;
+    font-weight: 700 !important;
+    border-radius: 8px !important;
+    margin: 0 !important;
+    touch-action: manipulation;
+}
+
+.nozom-supervisor-touch .modal-footer button.btn-primary,
+.nozom-supervisor-touch .modal-footer button.btn-modal-primary {
+    background: #c92330 !important;
+    border: 1px solid #c92330 !important;
+    color: #ffffff !important;
+}
+
+.nozom-supervisor-touch .modal-footer button.btn-secondary,
+.nozom-supervisor-touch .modal-footer button.btn-modal-secondary {
+    background: #687383 !important;
+    border: 1px solid #687383 !important;
+    color: #ffffff !important;
+}
+
+.nozom-supervisor-touch .modal-footer button:disabled {
+    opacity: .55 !important;
+}
+
+/* END NOZOM STAGE10I */
+
+
+/* NOZOM STAGE11 CLOSING HISTORY */
+/* rtl:begin:ignore */
+
+.point-of-sale-app.nz11-history-active {
+    position: relative !important;
+}
+
+.point-of-sale-app > .nz11-history {
+    position: absolute;
+    inset: 0;
+    z-index: 30;
+
+    display: grid;
+    grid-template-columns: minmax(0,45fr) minmax(0,55fr);
+    gap: 12px;
+
+    background: var(--bg-color,#eeece4);
+
+    min-height: 0;
+    direction: ltr !important;
+
+    [hidden] {
+        display: none !important;
+    }
+
+    > .nz11-history-list,
+    > .nz11-summary {
+        background: var(--fg-color,#fff);
+        border: 1px solid #dedede;
+        border-radius: 10px;
+        padding: 8px;
+
+        min-width: 0;
+        min-height: 0;
+
+        box-shadow: 0 2px 5px #00000012;
+    }
+
+    .nz11-history-list {
+        display: flex;
+        flex-direction: column;
+        padding: 16px;
+        gap: 10px;
+    }
+
+    .nz11-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    .nz11-toolbar > strong {
+        font-weight: 800;
+    }
+
+    .nz11-filter-toggle {
+        border: 1px solid #cbd5e1;
+        border-radius: 7px;
+        background: #fff;
+        color: #475569;
+        padding: 6px 10px;
+        font-weight: 650;
+        font-size: 12px;
+    }
+
+    .nz11-filters {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .nz11-date-fields,
+    .nz11-filter-actions {
+        display: flex;
+        gap: 8px;
+    }
+
+    .nz11-date-fields > label {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .nz11-list {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+    }
+
+    .nz11-row {
+        width: 100%;
+
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+
+        gap: 8px;
+        background: transparent;
+
+        border: 0;
+        border-bottom: 1px solid #e5e7eb;
+
+        padding: 12px 10px;
+
+        text-align: start;
+        cursor: pointer;
+    }
+
+    .nz11-row:hover,
+    .nz11-row.is-selected {
+        background: #f1f1f1;
+        border-radius: 9px;
+    }
+
+    .nz11-row.is-selected {
+        box-shadow: inset 0 0 0 1px #9ca3af;
+    }
+
+    .nz11-row-info {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        overflow-wrap: anywhere;
+    }
+
+    .nz11-row-info small {
+        color: #737373;
+    }
+
+    .nz11-badge {
+        background: #dcfce7;
+        border: 1px solid #86efac;
+        border-radius: 20px;
+        color: #166534;
+        padding: 5px 10px;
+
+        font-size: 12px;
+        font-weight: 700;
+    }
+
+    .nz11-summary {
+        display: grid;
+
+        grid-template-columns:
+            minmax(0,0.76fr)
+            minmax(10rem,0.24fr);
+
+        gap: 10px;
+    }
+
+    .nz11-preview,
+    .nz11-actions {
+        min-width: 0;
+        min-height: 0;
+
+        border: 1.5px solid #1f272e;
+        border-radius: 9px;
+
+        background: #fff;
+        overflow: auto;
+    }
+
+    .nz11-preview iframe {
+        display: block;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        background: #fff;
+    }
+
+    .nz11-placeholder {
+        display: grid;
+        place-items: center;
+
+        height: 100%;
+        padding: 15px;
+
+        color: #737373;
+        text-align: center;
+    }
+
+    .nz11-actions {
+        display: flex;
+        flex-direction: column;
+
+        padding: 12px;
+        gap: 16px;
+    }
+
+    .nz11-actions > strong {
+        font-size: 15px;
+        text-align: center;
+        font-weight: 800;
+    }
+
+    .nz11-print {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+
+        color: #fff;
+        background: #0785dc;
+
+        border: 0;
+        border-radius: 10px;
+
+        min-height: 68px;
+        padding: 10px;
+
+        font-size: 14px;
+        font-weight: 700;
+
+        cursor: pointer;
+    }
+
+    .nz11-print:disabled {
+        opacity: .45;
+        cursor: default;
+    }
+}
+
+@media screen and (max-width: 900px) {
+
+    .point-of-sale-app > .nz11-history {
+        grid-template-columns: minmax(0,1fr);
+
+        grid-template-rows:
+            minmax(140px,35fr)
+            minmax(0,65fr);
+    }
+}
+
+/* rtl:end:ignore */
+/* END NOZOM STAGE11 CLOSING HISTORY */
+
+
+/* NOZOM_DRAFT_SUCCESS_STAGE05 */
+
+.nozom-draft-success-dialog {
+	.modal-dialog {
+		width: calc(100% - 32px);
+		max-width: 360px !important;
+	}
+
+	.modal-content {
+		border-radius: 16px;
+		overflow: hidden;
+	}
+
+	.modal-header {
+		display: none !important;
+	}
+
+	.modal-body {
+		padding: 24px 24px 12px !important;
+	}
+
+	.nozom-draft-success-content {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 14px;
+		text-align: center;
+	}
+
+	.nozom-draft-success-icon {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 68px;
+		height: 68px;
+		border-radius: 50%;
+		background: #dcfce7;
+		color: #15803d;
+	}
+
+	.nozom-draft-success-title {
+		font-size: 21px;
+		font-weight: 700;
+	}
+
+	.modal-footer {
+		display: flex !important;
+		padding: 12px 24px 24px !important;
+		border: 0;
+	}
+
+	.modal-footer .standard-actions {
+		width: 100%;
+	}
+
+	.modal-footer .btn-primary {
+		width: 100%;
+		min-height: 48px;
+		font-size: 16px;
+		font-weight: 700;
+		background: #15803d !important;
+		border-color: #15803d !important;
+		color: #fff !important;
+		border-radius: 10px;
+	}
+}
+
+/* Compact payment success only — normal checkout unchanged. */
+
+.nozom-checkout-dialog:has(.nozom-success-new-sale) {
+	.modal-dialog {
+		max-width: 760px !important;
+	}
+
+	.modal-content {
+		height: auto !important;
+		min-height: 0 !important;
+	}
+
+	.modal-body {
+		height: auto !important;
+		min-height: 0 !important;
+		padding: 20px 24px !important;
+	}
+
+	.modal-body > .form-layout,
+	.modal-body > .form-layout > .form-page {
+		min-height: 0 !important;
+		height: auto !important;
+	}
+
+	.nozom-success-new-sale,
+	.nozom-success-print-receipt,
+	.nozom-success-print-kitchen {
+		min-height: 48px;
+		min-width: 140px;
+	}
+}
+
+
+/* NOZOM_DRAFT_PRINT_STAGE07A */
+
+.nozom-draft-success-dialog {
+
+	.modal-dialog {
+		max-width: 420px !important;
+	}
+
+	.nozom-draft-reference {
+		font-size: 13px;
+		color: var(--text-muted);
+		direction: ltr;
+	}
+
+	.nozom-draft-print-actions {
+		display: flex;
+		gap: 10px;
+		width: 100%;
+	}
+
+	.nozom-draft-print-actions button {
+		flex: 1;
+		min-width: 0;
+		min-height: 46px;
+		padding: 8px;
+		border: 0;
+		border-radius: 9px;
+		color: white;
+		font-size: 14px;
+		font-weight: 700;
+		cursor: pointer;
+	}
+
+	.nozom-draft-print-order {
+		background: #087ed5;
+	}
+
+	.nozom-draft-print-kitchen {
+		background: #dc6803;
+	}
+
+	.nozom-draft-print-actions button:disabled {
+		opacity: .65;
+		cursor: wait;
+	}
+}
+
+
+/* NOZOM_DRAFT_UI_STAGE07A1 */
+
+.nozom-draft-success-dialog {
+
+	.modal-body {
+		padding: 24px 24px 10px !important;
+	}
+
+	.modal-footer {
+		display: block !important;
+		padding: 0 24px 24px !important;
+		margin: 0 !important;
+		border: none !important;
+	}
+
+	.modal-footer .standard-actions,
+	.modal-footer .modal-actions {
+		display: flex !important;
+		width: 100% !important;
+		max-width: none !important;
+		margin: 0 !important;
+		padding: 0 !important;
+		float: none !important;
+	}
+
+	.modal-footer button.btn-primary,
+	.modal-footer button.btn-modal-primary {
+		display: flex !important;
+		align-items: center !important;
+		justify-content: center !important;
+		flex: 1 1 100% !important;
+		width: 100% !important;
+		max-width: none !important;
+		min-height: 46px !important;
+		margin: 0 !important;
+		padding: 10px 16px !important;
+		background: #218653 !important;
+		border: 1px solid #218653 !important;
+		color: #ffffff !important;
+		font-size: 15px !important;
+		font-weight: 700 !important;
+		border-radius: 9px !important;
+		box-shadow: none !important;
+	}
+
+	.modal-footer button.btn-primary:hover,
+	.modal-footer button.btn-modal-primary:hover {
+		background: #196f45 !important;
+		border-color: #196f45 !important;
+	}
+
+	.nozom-draft-print-actions button {
+		min-height: 46px !important;
+		border-radius: 9px !important;
+		font-size: 15px !important;
+	}
+}
+
+
+/* NOZOM_TOUCH_CHECKOUT_STAGE09A */
+
+.nozom-touch-checkout-dialog {
+	.modal-dialog {
+		width: calc(100% - 24px);
+		max-width: 480px !important;
+	}
+
+	.modal-content {
+		border-radius: 18px;
+		overflow: hidden;
+	}
+
+	.modal-header {
+		padding: 18px 20px 10px !important;
+	}
+
+	.modal-title {
+		font-size: 22px !important;
+		font-weight: 800 !important;
+	}
+
+	.modal-body {
+		padding: 8px 20px 10px !important;
+	}
+
+	.modal-footer {
+		padding: 10px 20px 20px !important;
+		border-top: 0 !important;
+	}
+
+	.modal-footer .standard-actions,
+	.modal-footer .modal-actions {
+		width: 100% !important;
+		display: flex !important;
+		margin: 0 !important;
+		padding: 0 !important;
+	}
+
+	.modal-footer .btn-primary,
+	.modal-footer .btn-modal-primary {
+		width: 100% !important;
+		min-height: 54px !important;
+		font-size: 18px !important;
+		font-weight: 800 !important;
+		border-radius: 12px !important;
+		background: #15803d !important;
+		border-color: #15803d !important;
+		color: #fff !important;
+	}
+
+	.nozom-touch-checkout-content {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		text-align: center;
+	}
+
+	.nozom-touch-checkout-icon {
+		width: 74px;
+		height: 74px;
+		margin: 0 auto;
+		border-radius: 50%;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		font-size: 34px;
+		font-weight: 900;
+	}
+
+	.nozom-touch-checkout-icon.warning {
+		background: #fef3c7;
+		color: #b45309;
+	}
+
+	.nozom-touch-checkout-icon.info {
+		background: #dcfce7;
+		color: #15803d;
+	}
+
+	.nozom-touch-checkout-title {
+		font-size: 24px;
+		font-weight: 800;
+		line-height: 1.35;
+	}
+
+	.nozom-touch-checkout-message,
+	.nozom-touch-checkout-submessage {
+		font-size: 16px;
+		line-height: 1.7;
+		color: var(--text-muted);
+	}
+
+	.nozom-touch-checkout-summary {
+		display: grid;
+		gap: 8px;
+		padding: 12px 14px;
+		border-radius: 12px;
+		background: #f8fafc;
+		text-align: start;
+		font-size: 15px;
+	}
+
+	.nozom-touch-checkout-actions {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.nozom-touch-action {
+		width: 100%;
+		min-height: 52px;
+		border: 0;
+		border-radius: 12px;
+		font-size: 17px;
+		font-weight: 800;
+		padding: 10px 16px;
+		cursor: pointer;
+	}
+
+	.nozom-touch-action.secondary {
+		background: #1d4ed8;
+		color: white;
+	}
+
+	.nozom-touch-action.ghost {
+		background: #eef2f7;
+		color: #1f2937;
+	}
+}
+
+
+/* NOZOM_DRAFT_ACTIONS_STAGE10G */
+
+.summary-btn.execute-draft-btn,
+.summary-btn.print-draft-btn,
+.summary-btn.draft-kitchen-btn {
+	min-height: 48px !important;
+	border-radius: 10px !important;
+	font-weight: 700 !important;
+	color: #ffffff !important;
+}
+
+.summary-btn.execute-draft-btn {
+	background: #218653 !important;
+	border-color: #218653 !important;
+}
+
+.summary-btn.print-draft-btn {
+	background: #087ed5 !important;
+	border-color: #087ed5 !important;
+}
+
+.summary-btn.draft-kitchen-btn {
+	background: #dc6803 !important;
+	border-color: #dc6803 !important;
+}
+
+.summary-btn.execute-draft-btn:hover {
+	background: #196f45 !important;
+}
+
+.summary-btn.print-draft-btn:hover {
+	background: #066bb6 !important;
+}
+
+.summary-btn.draft-kitchen-btn:hover {
+	background: #b95703 !important;
+}
+
+
+/* NOZOM_CART_RECOVERY_STAGE10J */
+
+.nozom-cart-recovery-dialog {
+
+	.modal-dialog {
+		width: calc(100% - 24px);
+		max-width: 450px !important;
+	}
+
+	.modal-content {
+		border-radius: 18px !important;
+		overflow: hidden;
+	}
+
+	.modal-header,
+	.modal-footer {
+		display: none !important;
+	}
+
+	.modal-body {
+		padding: 28px 24px !important;
+	}
+
+	.nozom-cart-recovery-content {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		text-align: center;
+	}
+
+	.nozom-cart-recovery-icon {
+		width: 76px;
+		height: 76px;
+		margin: 0 auto 4px;
+		border-radius: 50%;
+		background: #dbeafe;
+		color: #1d4ed8;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.nozom-cart-recovery-title {
+		font-size: 23px;
+		font-weight: 800;
+		line-height: 1.4;
+	}
+
+	.nozom-cart-recovery-description {
+		font-size: 16px;
+		color: var(--text-muted);
+		line-height: 1.6;
+	}
+
+	.nozom-cart-recovery-details {
+		background: var(--control-bg, #f3f4f6);
+		border-radius: 12px;
+		padding: 8px 16px;
+		margin: 2px 0 6px;
+	}
+
+	.nozom-cart-recovery-row {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: 12px;
+		padding: 12px 0;
+		font-size: 16px;
+	}
+
+	.nozom-cart-recovery-row strong {
+		overflow-wrap: anywhere;
+	}
+
+	.nozom-cart-recovery-row + .nozom-cart-recovery-row {
+		border-top: 1px solid var(--border-color);
+	}
+
+	.nozom-cart-recovery-restore,
+	.nozom-cart-recovery-new {
+		width: 100%;
+		min-height: 56px;
+		border: 0;
+		border-radius: 12px;
+		font-size: 17px;
+		font-weight: 800;
+		color: #ffffff;
+		cursor: pointer;
+		touch-action: manipulation;
+	}
+
+	.nozom-cart-recovery-restore {
+		background: #218653;
+	}
+
+	.nozom-cart-recovery-new {
+		background: #087ed5;
+	}
+
+	.nozom-cart-recovery-restore:hover {
+		background: #196f45;
+	}
+
+	.nozom-cart-recovery-new:hover {
+		background: #066bb6;
+	}
+
+	button:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+
+	.nozom-cart-recovery-note {
+		font-size: 12px;
+		color: var(--text-muted);
+		line-height: 1.5;
+	}
+}

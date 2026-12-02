@@ -77,6 +77,7 @@ class POSInvoiceMergeLog(ERPNextPOSInvoiceMergeLog):
 			credit_note.return_against = key
 
 			credit_note.is_consolidated = 1
+			credit_note.flags.is_consolidated = True
 			credit_note.set_posting_time = 1
 			credit_note.posting_date = getdate(self.posting_date)
 			credit_note.posting_time = get_time(self.posting_time)

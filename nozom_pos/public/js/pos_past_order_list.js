@@ -473,9 +473,13 @@ erpnext.PointOfSale.PastOrderList = class {
 						${frappe.ellipsis(draft.customer_name || draft.customer || "", 20)}
 					</div>
 					<div class="invoice-name">${draft.local_receipt_no || draft.id}
-						<span class="nozom-draft-badge">${__("Local Draft")}</span>
+
 						${sync_badge}
 					</div>
+				</div>
+				<div class="nozom-invoice-payment-status"
+					style="flex:0 0 auto;align-self:center;margin:0 8px;min-width:94px;text-align:center;">
+					${this.get_payment_badge({docstatus: 0, status: "Draft"})}
 				</div>
 				<div class="invoice-total-date">
 					<div class="invoice-total">${format_currency(
@@ -575,6 +579,64 @@ erpnext.PointOfSale.PastOrderList = class {
 	}
 
 	get_payment_badge(invoice) {
+
+		if (
+			invoice.docstatus != null &&
+			cint(invoice.docstatus) === 0 &&
+			String(invoice.status || "").toLowerCase() !== "cancelled"
+		) {
+			const arabic = String(
+				window.nozom_pos?.i18n?.get?.()
+				|| frappe.boot?.lang || "en"
+			).startsWith("ar");
+
+			return `<span class="nozom-invoice-payment-badge nozom-native-draft-badge"
+				style="display:inline-flex!important;
+				align-items:center!important;
+				justify-content:center!important;
+				max-width:100%;
+				padding:6px 10px!important;
+				border-radius:999px!important;
+				font-size:12px!important;
+				line-height:1.3!important;
+				font-weight:700!important;
+				white-space:nowrap!important;
+				background:#dbeafe!important;
+				color:#1d4ed8!important;
+				border:1px solid #93c5fd!important;">
+				${arabic ? "مسودة" : "Draft"}
+			</span>`;
+		}
+
+		// NOZOM STAGE10K — Return display badge only.
+		const is_return = cint(invoice.is_return) === 1;
+		const is_cancelled = cint(invoice.docstatus) === 2
+			|| String(invoice.status || "").toLowerCase() === "cancelled";
+
+		if (is_return && !is_cancelled && cint(invoice.docstatus) === 1) {
+			const arabic = String(
+				window.nozom_pos?.i18n?.get?.()
+				|| frappe.boot?.lang || "en"
+			).startsWith("ar");
+
+			return `<span class="nozom-invoice-payment-badge nozom-return-badge"
+				style="display:inline-flex!important;
+				align-items:center!important;
+				justify-content:center!important;
+				max-width:100%;
+				padding:6px 10px!important;
+				border-radius:999px!important;
+				font-size:12px!important;
+				line-height:1.3!important;
+				font-weight:700!important;
+				white-space:nowrap!important;
+				background:#eeeeee!important;
+				color:#000000!important;
+				border:1px solid #222222!important;">
+				${arabic ? "مرتجع" : "Return"}
+			</span>`;
+		}
+
 		const state = this.get_payment_status(invoice);
 		if (!state) return "";
 		const arabic = (window.nozom_pos?.i18n?.get?.() || frappe.boot?.lang || "en").startsWith("ar");
