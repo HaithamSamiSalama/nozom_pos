@@ -44,7 +44,7 @@ def build_drawer_plan(*, payment_rows, cashflow, precision=2):
         opening = money(r.get('opening_amount', 0), precision=precision)
         current = money(r.get('sales_amount', 0), precision=precision)
         expected = money(r.get('expected_amount', 0), precision=precision)
-        if current < 0 or opening < 0 or expected != opening + current:
+        if opening < 0 or expected != opening + current:
             return {**blocked, 'reason': 'CURRENT_RECONCILIATION_INCONSISTENT'}
         rows[mode] = {'mode_of_payment': mode, 'opening_amount': opening,
                       'current_period_collections': current, 'old_expected_amount': expected}

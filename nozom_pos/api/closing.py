@@ -1519,6 +1519,69 @@ def get_closing_report_data(closing_entry: str):
 	return report
 
 
+
+def _opening_profile_options(company):
+    """Resolve allowed profiles using ERPNext user permissions."""
+    user = frappe.session.user
+
+    profiles = frappe.get_list(
+        "POS Profile",
+        filters={"company": company, "disabled": 0},
+        fields=["name"],
+        order_by="name asc",
+        limit_page_length=0,
+    )
+
+    assigned = []
+    unrestricted = []
+
+    from erpnext.selling.page.point_of_sale.point_of_sale import (
+        check_pos_profile_access,
+    )
+
+    for row in profiles:
+        try:
+            check_pos_profile_access(row.name)
+        except frappe.PermissionError:
+            continue
+
+        profile = frappe.get_doc("POS Profile", row.name)
+
+        if profile.disabled or profile.company != company:
+            continue
+
+        users = profile.get("applicable_for_users") or []
+        matches = [r for r in users if r.user == user]
+
+        if matches:
+            assigned.append({
+                "name": profile.name,
+                "is_default": any(
+                    int(r.default or 0) == 1 for r in matches
+                ),
+            })
+        elif not any(r.user for r in users):
+            unrestricted.append({
+                "name": profile.name,
+                "is_default": False,
+            })
+
+    # Match ERPNext assigned-profile precedence.
+    return assigned or unrestricted
+
+
+def _validate_opening_profile(pos_profile, company):
+    allowed = _opening_profile_options(company)
+
+    if pos_profile not in {r["name"] for r in allowed}:
+        frappe.throw(
+            _("You are not authorized to use this POS Profile."),
+            frappe.PermissionError,
+        )
+
+    return allowed
+
+
 @frappe.whitelist()
 def get_opening_defaults(pos_profile: str | None = None, company: str | None = None):
 	frappe.has_permission("POS Opening Entry", "create", throw=True)
@@ -1526,9 +1589,18 @@ def get_opening_defaults(pos_profile: str | None = None, company: str | None = N
 	company = company or frappe.defaults.get_user_default("company") or frappe.db.get_single_value(
 		"Global Defaults", "default_company"
 	)
-	pos_profile = pos_profile or frappe.db.get_value(
-		"POS Profile", {"company": company, "disabled": 0}, "name"
-	)
+	allowed_profiles = _opening_profile_options(company)
+
+	if pos_profile:
+		_validate_opening_profile(pos_profile, company)
+	else:
+		default_profiles = [
+			r["name"] for r in allowed_profiles if r["is_default"]
+		]
+		if len(default_profiles) == 1:
+			pos_profile = default_profiles[0]
+		elif len(allowed_profiles) == 1:
+			pos_profile = allowed_profiles[0]["name"]
 
 	payments = []
 	currency = None
@@ -1569,6 +1641,7 @@ def get_opening_defaults(pos_profile: str | None = None, company: str | None = N
 		"currency": currency,
 		"payments": payments,
 		"denominations": DENOMS,
+		"allowed_profiles": allowed_profiles,
 		"existing_open": existing[0] if existing else None,
 	}
 
@@ -1599,7 +1672,13 @@ def submit_opening_entry(
 	if idempotency_key and frappe.get_meta("POS Opening Entry").has_field("nozom_opening_idempotency_key"):
 		existing = frappe.db.exists(
 			"POS Opening Entry",
-			{"nozom_opening_idempotency_key": idempotency_key, "docstatus": ["<", 2]},
+			{
+				"nozom_opening_idempotency_key": idempotency_key,
+				"user": frappe.session.user,
+				"company": company,
+				"pos_profile": pos_profile,
+				"docstatus": ["<", 2],
+			},
 		)
 		if existing:
 			return frappe.get_doc("POS Opening Entry", existing).as_dict()
@@ -1645,7 +1724,8 @@ def submit_opening_entry(
 
 	# Build payment balances — Cash MOP opening = denomination total
 	# NOZOM STAGE07 CASH INTEGRITY
-	profile = frappe.get_cached_doc("POS Profile", pos_profile)
+	_validate_opening_profile(pos_profile, company)
+	profile = frappe.get_doc("POS Profile", pos_profile)
 	if profile.company != company:
 		frappe.throw(_("POS Profile does not belong to the selected company."))
 

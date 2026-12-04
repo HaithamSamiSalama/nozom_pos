@@ -71,7 +71,7 @@ def propose_native_reconciliation(*, native_rows, verified_preflight):
             raise PriorClosingBridgeError('PROPOSAL_ARITHMETIC_MISMATCH')
         # Native actual must not be silently used as an independent count.
         # The actual count MUST be from verified preflight, never native defaults.
-        if old_actual < 0 or actual < 0:
+        if actual < 0 or (old_actual < 0 and old_actual != current_expected):
             raise PriorClosingBridgeError('NEGATIVE_ACTUAL')
         total_prior += previous
         result.append({

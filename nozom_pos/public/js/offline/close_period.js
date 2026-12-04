@@ -2441,7 +2441,7 @@ nozom_pos.close_period = (() => {
 				const r = await frappe.call({
 					method: "nozom_pos.api.closing.get_opening_defaults",
 					args: {
-						pos_profile: opts.pos_profile || controller.pos_profile,
+						pos_profile: opts.selected_profile || undefined,
 						company: opts.company || controller.company,
 					},
 					freeze: false,
@@ -2486,7 +2486,21 @@ nozom_pos.close_period = (() => {
                 const value = cash ? opening_actual() : flt(p.opening_amount);
                 return `<div class="nz51-payment-line"><span>${esc(__(p.mode_of_payment))}</span><strong class="nozom-open-pay-amt" data-mode="${esc(p.mode_of_payment)}" data-cash="${cash ? 1 : 0}" dir="ltr">${cd.money(value,currency)}</strong></div>`;
             }).join("");
-            const can_open = online && defaults.pos_profile && defaults.company && !defaults.existing_open;
+            const profiles = defaults.allowed_profiles || [];
+            const allowed = profiles.some(
+                p => p.name === defaults.pos_profile
+            );
+            const can_open = online && allowed &&
+                defaults.company && !defaults.existing_open;
+
+            const profile_options = [
+                `<option value="">${esc(__("Select POS Profile"))}</option>`,
+                ...profiles.map(p => `<option value="${esc(p.name)}"
+                    ${p.name === defaults.pos_profile ? "selected" : ""}>
+                    ${esc(p.name)}
+                    ${p.is_default ? " — " + esc(__("Default")) : ""}
+                </option>`)
+            ].join("");
             const warn = !online
                 ? `<div class="nozom-close-warn is-danger">${esc(__("Opening a POS period requires an online connection."))}</div>`
                 : defaults.existing_open
@@ -2510,6 +2524,13 @@ nozom_pos.close_period = (() => {
             .nz51-meta .nz51-item{padding:8px;background:#fff;border-radius:10px;min-width:0;overflow-wrap:anywhere}
             .nz51-meta small{display:block;color:#637c8e;font-size:11px;margin-bottom:4px}
             .nz51-meta strong{display:block;font-size:13px}
+    .nz51-profile-select{
+        width:100%;min-height:46px;
+        border:1px solid #b9cddd;
+        border-radius:8px;
+        background:#fff;color:#163148;
+        padding:6px;font-size:14px;font-weight:700;
+    }
             .nz51-payment-line{display:flex;justify-content:space-between;gap:14px;padding:7px 4px;border-bottom:1px solid #e2eaf0;align-items:center}
             .nz51-payment-line:last-child{border-bottom:0}
             .nz51-right{border:1px solid #d6e2ed;border-radius:14px;padding:10px;background:#fff}
@@ -2544,7 +2565,14 @@ nozom_pos.close_period = (() => {
                     <div class="nz51-left">
                         <div class="nz51-card nz51-meta">
                             <div class="nz51-item"><small>${esc(__("Company"))}</small><strong>${esc(defaults.company || "")}</strong></div>
-                            <div class="nz51-item"><small>${esc(__("POS Profile"))}</small><strong>${esc(defaults.pos_profile || "")}</strong></div>
+                            <div class="nz51-item">
+        <small>${esc(__("POS Profile"))}</small>
+        <select class="nz51-profile-select"
+            aria-label="${esc(__("POS Profile"))}"
+            ${!online || defaults.existing_open ? "disabled" : ""}>
+            ${profile_options}
+        </select>
+    </div>
                             <div class="nz51-item"><small>${esc(__("Cashier"))}</small><strong>${esc(defaults.user || frappe.session.user)}</strong></div>
                             <div class="nz51-item"><small>${esc(__("Opening Date"))}</small><strong>${esc(frappe.datetime.str_to_user(defaults.posting_date || ""))}</strong></div>
                             <div class="nz51-item"><small>${esc(__("Opening Time"))}</small><strong dir="ltr">${esc(defaults.posting_time || "")}</strong></div>
@@ -2661,6 +2689,36 @@ nozom_pos.close_period = (() => {
 		d.show();
 		nozom_pos.i18n?.apply_direction?.(nozom_pos.i18n.get());
 
+		$root.find(".nz51-profile-select").on(
+            "change", async function () {
+                if (open_state.submitting) return;
+
+                const selected = String($(this).val() || "");
+
+                if (!selected) {
+                    $(this).val(defaults.pos_profile || "");
+                    return;
+                }
+
+                if (selected === defaults.pos_profile) return;
+
+                open_state.submitting = true;
+
+                $(this).prop("disabled", true);
+                $root.find(".nozom-open-btn-submit")
+                    .prop("disabled", true);
+
+                $(document).off("keydown.nozom_open_period");
+
+                d.hide();
+
+                await open_period_popup(controller, {
+                    company: defaults.company,
+                    selected_profile: selected
+                });
+            }
+        );
+
 		bind_denom($root);
         $root.find('.nz51-mode-denom').on('click',() => update_open_mode($root,'denoms'));
         $root.find('.nz51-mode-direct').on('click',() => update_open_mode($root,'direct'));
@@ -2708,7 +2766,13 @@ nozom_pos.close_period = (() => {
 				frappe.msgprint(__("Opening a POS period requires an online connection."));
 				return;
 			}
-			if (!defaults.pos_profile || !defaults.company) {
+			if (
+                !defaults.pos_profile ||
+                !defaults.company ||
+                !(defaults.allowed_profiles || []).some(
+                    p => p.name === defaults.pos_profile
+                )
+            ) {
 				frappe.msgprint(__("Company and POS Profile are required."));
 				return;
 			}

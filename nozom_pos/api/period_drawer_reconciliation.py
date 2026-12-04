@@ -42,7 +42,7 @@ def prepare_prior_drawer_reconciliation(*, payment_rows, cashflow, actual_closin
         expected = money(row['proposed_expected_amount'], precision=precision)
         prior = money(row['prior_period_collections'], precision=precision)
         old = money(row['current_expected_amount'], precision=precision)
-        if actual < 0 or expected < 0 or prior < 0 or expected != old + prior:
+        if actual < 0 or prior < 0 or expected != old + prior:
             raise ClosingReconciliationError('INVALID_RECONCILIATION_AMOUNT')
         output.append({
             'mode_of_payment': mode,

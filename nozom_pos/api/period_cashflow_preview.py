@@ -34,8 +34,6 @@ def combine_cashflow_preview(*, current_payments, previous):
         if not mode or mode in current:
             raise ValueError('DUPLICATE_OR_MISSING_CURRENT_MODE')
         sales_amt = _money(row.get('sales_amount'))
-        if sales_amt < 0:
-            raise ValueError('NEGATIVE_CURRENT_COLLECTION')
         current[mode] = sales_amt
     current_total = sum(current.values(), Decimal('0'))
     prior = {}
