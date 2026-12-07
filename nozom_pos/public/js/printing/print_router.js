@@ -386,7 +386,30 @@ nozom_pos.printing = (() => {
 
 		const msg = r.message || {};
 		if (!msg.ok) {
-			show_renew_dialog(msg.message, msg.billing_url);
+			// Billing/renewal UI only for real subscription/entitlement denials.
+			// Technical signing, pairing, printer, and connectivity errors stay technical.
+			if (msg.renew_required === true) {
+				show_renew_dialog(msg.message, msg.billing_url);
+			} else {
+				frappe.msgprint({
+					title: __("NOZOM Print"),
+					indicator: "orange",
+					message:
+						frappe.utils.escape_html(
+							cstr(
+								msg.message ||
+									msg.code ||
+									__(
+										"NOZOM Print could not prepare this job. The invoice was not changed."
+									)
+							)
+						) +
+						(msg.code
+							? "<br><br><b>Error Code:</b> " +
+							  frappe.utils.escape_html(cstr(msg.code))
+							: ""),
+				});
+			}
 			return { ok: false, ...msg };
 		}
 

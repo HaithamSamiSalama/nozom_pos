@@ -22,10 +22,10 @@ def _install_frappe():
 		now_datetime=lambda: "2026-11-20 09:00:00",
 		get_url=lambda: "https://demo.nozom.cloud",
 	)
-	frappe.local = SimpleNamespace(site="demo.nozom.cloud", lang="en")
 	conf = MagicMock()
 	conf.get = lambda key, default=None: getattr(conf, key, default)
 	frappe.conf = conf
+	frappe.local = SimpleNamespace(site="demo.nozom.cloud", lang="en", conf=conf)
 	frappe.ValidationError = type("ValidationError", (Exception,), {})
 	frappe.PermissionError = type("PermissionError", (Exception,), {})
 	_store = {}
@@ -235,41 +235,44 @@ class TicketAndContractTests(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
 		cls.frappe = _install_frappe()
-		from nozom_pos.printing.contract import (
-			JOB_TYPE_KITCHEN,
-			JOB_TYPE_RECEIPT,
-			JOB_TYPE_RETURN,
-			STATUS_QUEUED,
-			STATUS_SENT,
-			build_print_job,
-			job_for_agent,
-			resolve_job_type,
-			store_job,
-			update_job_status,
-		)
-		from nozom_pos.printing.ticket import (
-			generate_dev_keypair_hex,
-			issue_print_ticket,
-			verify_print_ticket_local,
-		)
+		# Stub disk reload helpers so load-only paths stay isolated in unit tests.
+		config_mod = types.ModuleType("frappe.config")
+		config_mod.clear_site_config_cache = lambda: None
+		config_mod.get_site_config = lambda: {
+			"nozom_print_ed25519_private_key_hex": getattr(
+				cls.frappe.conf, "nozom_print_ed25519_private_key_hex", None
+			)
+		}
+		sys.modules["frappe.config"] = config_mod
 
-		cls.build_print_job = build_print_job
-		cls.job_for_agent = job_for_agent
-		cls.resolve_job_type = resolve_job_type
-		cls.store_job = store_job
-		cls.update_job_status = update_job_status
-		cls.issue_print_ticket = issue_print_ticket
-		cls.verify_print_ticket_local = verify_print_ticket_local
-		cls.generate_dev_keypair_hex = generate_dev_keypair_hex
-		cls.JOB_TYPE_RECEIPT = JOB_TYPE_RECEIPT
-		cls.JOB_TYPE_RETURN = JOB_TYPE_RETURN
-		cls.JOB_TYPE_KITCHEN = JOB_TYPE_KITCHEN
-		cls.STATUS_QUEUED = STATUS_QUEUED
-		cls.STATUS_SENT = STATUS_SENT
+		import importlib
+
+		import nozom_pos.printing.contract as contract_mod
+		import nozom_pos.printing.ticket as ticket_mod
+
+		contract_mod = importlib.reload(contract_mod)
+		ticket_mod = importlib.reload(ticket_mod)
+
+		cls.build_print_job = contract_mod.build_print_job
+		cls.job_for_agent = contract_mod.job_for_agent
+		cls.resolve_job_type = contract_mod.resolve_job_type
+		cls.store_job = contract_mod.store_job
+		cls.update_job_status = contract_mod.update_job_status
+		cls.issue_print_ticket = ticket_mod.issue_print_ticket
+		cls.verify_print_ticket_local = ticket_mod.verify_print_ticket_local
+		cls.generate_dev_keypair_hex = ticket_mod.generate_dev_keypair_hex
+		cls.JOB_TYPE_RECEIPT = contract_mod.JOB_TYPE_RECEIPT
+		cls.JOB_TYPE_RETURN = contract_mod.JOB_TYPE_RETURN
+		cls.JOB_TYPE_KITCHEN = contract_mod.JOB_TYPE_KITCHEN
+		cls.STATUS_QUEUED = contract_mod.STATUS_QUEUED
+		cls.STATUS_SENT = contract_mod.STATUS_SENT
 
 	def setUp(self):
 		keys = TicketAndContractTests.generate_dev_keypair_hex()
 		self.frappe.conf.nozom_print_ed25519_private_key_hex = keys["private_key_hex"]
+		# Keep local.conf in sync for modules that read frappe.local.conf.
+		if hasattr(self.frappe, "local"):
+			self.frappe.local.conf = self.frappe.conf
 		self.public_key_hex = keys["public_key_hex"]
 		self.frappe._store.clear()
 
@@ -359,6 +362,7 @@ class AssertPrintableTests(unittest.TestCase):
 	def test_missing_document_blocked(self):
 		with self.assertRaises(Exception):
 			self.assert_document_printable("POS Invoice", "NOZOM-PRINT-DOES-NOT-EXIST")
+
 
 
 if __name__ == "__main__":

@@ -15,11 +15,30 @@ MODULE_NAME = "NOZOM POS"
 def after_install():
 	"""Runs on bench install-app nozom_pos."""
 	setup_nozom_pos()
+	ensure_print_signing_keypair()
 
 
 def after_migrate():
 	"""Restore a missing icon or fields after migrate without duplicating them."""
 	setup_nozom_pos()
+	ensure_print_signing_keypair()
+
+
+def ensure_print_signing_keypair():
+	"""Best-effort site signing-key provision during install/migrate.
+
+	Does not disrupt install when provisioning fails; runtime entitled
+	paths will retry lazily. Never logs key material.
+	"""
+	try:
+		from nozom_pos.printing.ticket import ensure_signing_keypair
+
+		ensure_signing_keypair(allow_generate=True)
+	except Exception:
+		frappe.log_error(
+			title="NOZOM Print signing key setup",
+			message=frappe.get_traceback(),
+		)
 
 
 def before_uninstall():

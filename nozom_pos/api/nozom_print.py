@@ -26,6 +26,7 @@ from nozom_pos.printing.methods import (
 	resolve_printing_method,
 )
 from nozom_pos.printing.ticket import (
+	ensure_signing_keypair,
 	ensure_signing_keypair_configured,
 	get_ticket_public_key_hex,
 	issue_print_ticket,
@@ -53,7 +54,11 @@ def get_printing_method(pos_profile: str | None = None):
 
 @frappe.whitelist()
 def get_print_connection_bootstrap(pos_profile: str | None = None):
-	"""Data needed for the customer-facing Connect Device flow (no secrets)."""
+	"""Data needed for the customer-facing Connect Device flow (no secrets).
+
+	Lazy-provisions the site Ed25519 signing key only for authenticated,
+	entitled callers. Unauthorized requests never trigger generation.
+	"""
 	method = _pos_profile_method(cstr(pos_profile or ""))
 	entitlement = check_nozom_print_entitlement(
 		site_id=frappe.local.site,
@@ -62,11 +67,21 @@ def get_print_connection_bootstrap(pos_profile: str | None = None):
 	public_key = None
 	signing_ready = False
 	signing_error = None
-	try:
-		public_key = get_ticket_public_key_hex()
-		signing_ready = True
-	except Exception as exc:
-		signing_error = cstr(exc)
+
+	if entitlement.ok:
+		# Entitled path may auto-provision a missing key (never rotate invalid).
+		try:
+			public_key = ensure_signing_keypair(allow_generate=True)["public_key_hex"]
+			signing_ready = True
+		except Exception as exc:
+			signing_error = cstr(exc)
+	else:
+		# Unauthorized: report existing key only — do not provision.
+		try:
+			public_key = get_ticket_public_key_hex()
+			signing_ready = True
+		except Exception:
+			signing_ready = False
 
 	return {
 		"ok": True,

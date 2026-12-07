@@ -32,6 +32,10 @@ from cryptography.hazmat.primitives.serialization import (
 TICKET_TTL_SECONDS = 120
 TICKET_VERSION = 1
 
+# Site-local permanent storage key (site_config.json — included in site backup/restore).
+SIGNING_PRIVATE_KEY_CONF = "nozom_print_ed25519_private_key_hex"
+_SIGNING_KEY_LOCK = "nozom_print_signing_key"
+
 # Exact field order required by NOZOM Print (serde_json struct order).
 _CLAIMS_FIELD_ORDER = (
 	"v",
@@ -65,8 +69,35 @@ def _canonical_claims_bytes(claims: dict[str, Any]) -> bytes:
 	return json.dumps(ordered, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
-def _load_private_key() -> Ed25519PrivateKey:
-	raw = cstr(frappe.conf.get("nozom_print_ed25519_private_key_hex") or "").strip()
+def _public_hex_from_private(private: Ed25519PrivateKey) -> str:
+	return private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+
+
+def _raw_key_from_memory() -> str:
+	return cstr(frappe.conf.get(SIGNING_PRIVATE_KEY_CONF) or "").strip()
+
+
+def _refresh_key_from_disk() -> str:
+	"""Reload site_config from disk so peer-worker writes are visible."""
+	try:
+		from frappe.config import clear_site_config_cache, get_site_config
+
+		clear_site_config_cache()
+		fresh = get_site_config()
+		raw = cstr(fresh.get(SIGNING_PRIVATE_KEY_CONF) or "").strip()
+		if hasattr(frappe.local, "conf") and frappe.local.conf is not None:
+			if raw:
+				frappe.local.conf[SIGNING_PRIVATE_KEY_CONF] = raw
+			elif SIGNING_PRIVATE_KEY_CONF in frappe.local.conf:
+				# Keep in-memory value only when disk still has nothing.
+				pass
+		return raw or _raw_key_from_memory()
+	except Exception:
+		return _raw_key_from_memory()
+
+
+def _parse_private_key_hex(raw: str) -> Ed25519PrivateKey:
+	"""Parse an existing key. Invalid material fails closed — never rotate/overwrite."""
 	if not raw:
 		frappe.throw(
 			_(
@@ -79,27 +110,101 @@ def _load_private_key() -> Ed25519PrivateKey:
 		key_bytes = bytes.fromhex(raw)
 	except ValueError:
 		frappe.throw(
-			_("NOZOM Print signing key hex is invalid."),
+			_("NOZOM Print signing key hex is invalid. Fail closed; existing key was not changed."),
 			frappe.ValidationError,
 		)
 	if len(key_bytes) != 32:
 		frappe.throw(
-			_("NOZOM Print signing key must be 32 bytes (Ed25519)."),
+			_("NOZOM Print signing key must be 32 bytes (Ed25519). Fail closed; existing key was not changed."),
 			frappe.ValidationError,
 		)
-	return Ed25519PrivateKey.from_private_bytes(key_bytes)
+	try:
+		return Ed25519PrivateKey.from_private_bytes(key_bytes)
+	except Exception:
+		frappe.throw(
+			_("NOZOM Print signing key bytes are not a valid Ed25519 private key. Fail closed."),
+			frappe.ValidationError,
+		)
 
 
-def get_ticket_public_key_hex() -> str:
-	"""Return the site verification public key (safe to share with NOZOM Print)."""
-	private = _load_private_key()
-	public = private.public_key()
-	return public.public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+def _persist_private_key_hex(private_hex: str) -> None:
+	"""Atomically persist to site_config.json (site backup/restore lifecycle)."""
+	from frappe.installer import update_site_config
+
+	update_site_config(SIGNING_PRIVATE_KEY_CONF, private_hex)
+	# update_site_config already mirrors into frappe.local.conf when present.
+	if hasattr(frappe.local, "conf") and frappe.local.conf is not None:
+		frappe.local.conf[SIGNING_PRIVATE_KEY_CONF] = private_hex
+
+
+def _generate_and_persist_locked() -> Ed25519PrivateKey:
+	"""Generate once under lock. Re-check disk first so concurrent workers converge."""
+	from frappe.utils.synchronization import filelock
+
+	with filelock(_SIGNING_KEY_LOCK, timeout=30):
+		raw = _refresh_key_from_disk()
+		if raw:
+			# Peer may have provisioned while we waited; never overwrite.
+			return _parse_private_key_hex(raw)
+
+		private = Ed25519PrivateKey.generate()
+		private_hex = private.private_bytes(
+			Encoding.Raw, PrivateFormat.Raw, NoEncryption()
+		).hex()
+		_persist_private_key_hex(private_hex)
+		# Confirm durable read-back without logging material.
+		confirmed = _refresh_key_from_disk()
+		if confirmed != private_hex:
+			frappe.throw(
+				_("NOZOM Print signing key could not be persisted to site configuration."),
+				frappe.ValidationError,
+			)
+		return private
+
+
+def ensure_signing_keypair(*, allow_generate: bool = True) -> dict[str, str]:
+	"""Ensure a site Ed25519 signing key exists.
+
+	- Valid existing key → preserve and return public hex.
+	- Missing key + allow_generate → generate once, persist permanently.
+	- Invalid existing key → fail closed; never silently rotate/overwrite.
+	- allow_generate=False → load-only (no provisioning).
+	"""
+	raw = _raw_key_from_memory() or _refresh_key_from_disk()
+	if raw:
+		private = _parse_private_key_hex(raw)
+		return {"public_key_hex": _public_hex_from_private(private)}
+
+	if not allow_generate:
+		frappe.throw(
+			_(
+				"NOZOM Print signing key is not configured on this site "
+				"(nozom_print_ed25519_private_key_hex). Fail closed."
+			),
+			frappe.ValidationError,
+		)
+
+	private = _generate_and_persist_locked()
+	return {"public_key_hex": _public_hex_from_private(private)}
 
 
 def ensure_signing_keypair_configured() -> dict[str, str]:
-	"""Return public key hex; fail closed when private key is missing/invalid."""
-	return {"public_key_hex": get_ticket_public_key_hex()}
+	"""Provision if missing, then return public key hex. Invalid existing fails closed."""
+	return ensure_signing_keypair(allow_generate=True)
+
+
+def _load_private_key() -> Ed25519PrivateKey:
+	"""Load-only. Does not generate. Invalid/missing fails closed."""
+	raw = _raw_key_from_memory() or _refresh_key_from_disk()
+	return _parse_private_key_hex(raw)
+
+
+def get_ticket_public_key_hex() -> str:
+	"""Return the site verification public key (safe to share with NOZOM Print).
+
+	Load-only: does not auto-provision. Use ensure_signing_keypair for generation.
+	"""
+	return _public_hex_from_private(_load_private_key())
 
 
 def issue_print_ticket(
