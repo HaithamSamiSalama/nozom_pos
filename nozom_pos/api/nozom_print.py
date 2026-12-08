@@ -164,7 +164,7 @@ def request_print_job(
 		}
 
 	try:
-		ensure_signing_keypair_configured()
+		ensure_signing_keypair(allow_generate=True)
 	except Exception as exc:
 		return {
 			"ok": False,

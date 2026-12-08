@@ -216,6 +216,469 @@ nozom_pos.printing = (() => {
         return res.data;
     }
 
+
+    async function test_connection(opts = {}) {
+        const arabic = String(
+            frappe.boot?.lang || ""
+        ).startsWith("ar");
+
+        const tr = (en, ar) => arabic ? ar : en;
+
+        const rows = [];
+        let info = null;
+        let health = null;
+        let discovery = null;
+        let pairingNeeded = false;
+        let agentVerified = false;
+        let testing = false;
+
+        const dialog = new frappe.ui.Dialog({
+            title: tr(
+                "NOZOM Print Connection Test",
+                "اختبار الاتصال مع NOZOM Print"
+            ),
+            size: "small",
+            fields: [{
+                fieldtype: "HTML",
+                fieldname: "results"
+            }]
+        });
+
+        const $body = dialog.fields_dict.results.$wrapper;
+
+        function add(en, ar, state, detail = "") {
+            rows.push({
+                label: tr(en, ar),
+                state,
+                detail
+            });
+        }
+
+        function render() {
+            $body.empty();
+
+            const palette = {
+                pass: "#16a34a",
+                fail: "#dc2626",
+                warn: "#d97706",
+                skip: "#64748b"
+            };
+
+            const labels = {
+                pass: tr("Ready", "جاهز"),
+                fail: tr("Failed", "غير جاهز"),
+                warn: tr("Attention", "يحتاج مراجعة"),
+                skip: tr("Not verified", "لم يتم التحقق")
+            };
+
+            const $list = $("<div>").css({
+                padding: "4px",
+                maxHeight: "48vh",
+                overflowY: "auto",
+                direction: arabic ? "rtl" : "ltr"
+            });
+
+            for (const row of rows) {
+                const $line = $("<div>").css({
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                    padding: "6px 2px",
+                    borderBottom: "1px solid var(--border-color)"
+                });
+
+                const $name = $("<div>").css({
+                    flex: "1",
+                    fontWeight: "600"
+                }).text(row.label);
+
+                if (row.detail) {
+                    $name.append(
+                        $("<div>").css({
+                            fontSize: "12px",
+                            fontWeight: "400",
+                            marginTop: "4px",
+                            color: "var(--text-muted)",
+                            overflowWrap: "anywhere"
+                        }).text(row.detail)
+                    );
+                }
+
+                const symbol = {
+                    pass: "✓",
+                    fail: "✗",
+                    warn: "!",
+                    skip: "—"
+                }[row.state];
+
+                const $status = $("<span>").css({
+                    color: palette[row.state],
+                    fontWeight: "600",
+                    flexShrink: "0"
+                }).text(symbol + " " + labels[row.state]);
+
+                $line.append($name, $status);
+                $list.append($line);
+            }
+
+            $body.append($list);
+
+            const failed = rows.some(row => row.state === "fail");
+
+            const uncertain = rows.some(
+                row => row.state === "warn" ||
+                       row.state === "skip"
+            );
+
+            $body.prepend(
+                $("<div>").css({
+                    padding: "8px",
+                    textAlign: "center",
+                    fontWeight: "600",
+                    color: failed ? palette.fail :
+                        uncertain ? palette.warn : palette.pass
+                }).text(
+                    failed
+                    ? tr(
+                        "Connection requires attention.",
+                        "الاتصال يحتاج إلى معالجة."
+                    )
+                    : uncertain
+                    ? tr(
+                        "Review the unverified checks.",
+                        "راجع العناصر التي لم يتم التحقق منها."
+                    )
+                    : tr(
+                        "Connection checks passed.",
+                        "نجحت اختبارات الاتصال."
+                    )
+                )
+            );
+
+            if (pairingNeeded && info?.pairing_available) {
+                const $pair = $("<button>")
+                    .attr("type", "button")
+                    .addClass("btn btn-primary")
+                    .css({
+                        minHeight: "44px",
+                        width: "100%",
+                        marginBottom: "8px"
+                    })
+                    .text(tr(
+                        "Connect NOZOM Print Device",
+                        "ربط جهاز NOZOM Print"
+                    ));
+
+                $pair.on("click", async () => {
+                    $pair.prop("disabled", true);
+
+                    try {
+                        await connect_device(opts);
+                    } catch (_) {
+                        frappe.msgprint(tr(
+                            "Secure pairing could not complete.",
+                            "لم يكتمل الربط الآمن."
+                        ));
+                    } finally {
+                        await run();
+                    }
+                });
+
+                $body.append($pair);
+            }
+        }
+
+        async function run() {
+            if (testing) return;
+
+            testing = true;
+            rows.length = 0;
+            info = null;
+            health = null;
+            discovery = null;
+            pairingNeeded = false;
+            agentVerified = false;
+
+            $body.empty().append(
+                $("<div>").css({
+                    padding: "28px",
+                    textAlign: "center"
+                }).text(tr(
+                    "Testing connection...",
+                    "جاري اختبار الاتصال..."
+                ))
+            );
+
+            dialog.get_primary_btn().prop("disabled", true);
+
+            try {
+                try {
+                    const response = await frappe.call({
+                        method:
+                            "nozom_pos.api.nozom_print." +
+                            "get_print_connection_bootstrap",
+                        args: {
+                            pos_profile: opts.pos_profile
+                        }
+                    });
+
+                    info = response.message || null;
+
+                    if (!info?.ok) {
+                        throw new Error("Invalid bootstrap response");
+                    }
+
+                    add("Server connection", "الاتصال بالسيرفر", "pass");
+
+                } catch (_) {
+                    add("Server connection", "الاتصال بالسيرفر", "fail");
+                    return;
+                }
+
+                const methodOk =
+                    info.printing_method === METHOD_NOZOM_PRINT;
+
+                add(
+                    "Printing method",
+                    "طريقة الطباعة",
+                    methodOk ? "pass" : "fail"
+                );
+
+                const entitlementCode = String(
+                    info.entitlement?.code || ""
+                );
+
+                const sourceUnavailable = [
+                    "CORE_LICENSING_UNAVAILABLE",
+                    "SUBSCRIPTION_SNAPSHOT_UNAVAILABLE",
+                    "SUBSCRIPTION_SOURCE_UNAVAILABLE",
+                    "APPLICATION_ENTITLEMENTS_UNAVAILABLE"
+                ].includes(entitlementCode);
+
+                const entitlementDetail = sourceUnavailable
+                    ? tr(
+                        "Subscription verification is temporarily unavailable.",
+                        "تعذر التحقق من الاشتراك حالياً، ولا يعني ذلك انتهاء الاشتراك."
+                    )
+                    : String(
+                        (arabic
+                            ? info.entitlement?.message_ar
+                            : info.entitlement?.message_en)
+                        || entitlementCode
+                    );
+
+                add(
+                    "Subscription and entitlement",
+                    "الاشتراك وصلاحية الطباعة",
+                    info.entitlement?.ok === true
+                        ? "pass"
+                        : sourceUnavailable ? "warn" : "fail",
+                    info.entitlement?.ok === true
+                        ? ""
+                        : entitlementDetail
+                );
+
+                add(
+                    "Security signing key",
+                    "مفتاح التوقيع الأمني",
+                    info.entitlement?.ok !== true
+                        ? "skip"
+                        : info.signing_ready === true
+                        ? "pass" : "fail"
+                );
+
+                const base = String(
+                    info.agent_base ||
+                    "http://127.0.0.1:17355"
+                ).replace(/\/+$/, "");
+
+                // Never send diagnostics to a remote host.
+                if (!/^http:\/\/127\.0\.0\.1:17355$/.test(base)) {
+                    add(
+                        "Local agent address",
+                        "عنوان تطبيق الطباعة المحلي",
+                        "fail"
+                    );
+                    return;
+                }
+
+                try {
+                    const response = await agent_fetch(
+                        base + "/health"
+                    );
+
+                    if (
+                        !response.ok ||
+                        response.data?.ok !== true ||
+                        response.data?.service !== "NOZOM Print"
+                    ) {
+                        throw new Error("Invalid agent response");
+                    }
+
+                    health = response.data;
+                    agentVerified = true;
+
+                    add(
+                        "Local NOZOM Print service",
+                        "خدمة NOZOM Print المحلية",
+                        "pass"
+                    );
+
+                } catch (_) {
+                    pairingNeeded = Boolean(info.pairing_available);
+
+                    add(
+                        "Local NOZOM Print service",
+                        "خدمة NOZOM Print المحلية",
+                        "warn",
+                        tr(
+                            "Check that NOZOM Print is running. If already paired to another address, disconnect it in the desktop app before reconnecting.",
+                            "تأكد من تشغيل تطبيق طباعة نُظُم. إذا كان مرتبطاً بعنوان آخر، افصل الربط من التطبيق ثم أعد الاتصال."
+                        )
+                    );
+                }
+
+                if (agentVerified) {
+                    const paired = health.paired === true;
+
+                    const siteMatch =
+                        paired &&
+                        health.siteId === info.site_id;
+
+                    const deviceMatch =
+                        paired &&
+                        health.deviceId === device_id();
+
+                    const keyMatch =
+                        Boolean(info.ticket_public_key_hex) &&
+                        health.ticketPublicKeyHex ===
+                            info.ticket_public_key_hex;
+
+                    const intake =
+                        health.printIntakeEnabled === true;
+
+                    add("Device pairing", "ربط الجهاز",
+                        paired ? "pass" : "fail");
+
+                    add("Site identity", "تطابق الموقع",
+                        siteMatch ? "pass" : "fail");
+
+                    add("Device identity", "تطابق الجهاز",
+                        deviceMatch ? "pass" : "fail");
+
+                    add("Public key match", "تطابق مفاتيح التحقق",
+                        keyMatch ? "pass" : "fail");
+
+                    add("Print intake", "استقبال أوامر الطباعة",
+                        intake ? "pass" : "fail");
+
+                    pairingNeeded =
+                        !paired || !siteMatch ||
+                        !deviceMatch || !keyMatch;
+
+                    try {
+                        const response = await agent_fetch(
+                            base + "/printers"
+                        );
+
+                        if (
+                            !response.ok ||
+                            response.data?.ok !== true ||
+                            !Array.isArray(
+                                response.data?.discovery?.printers
+                            )
+                        ) {
+                            throw new Error("Invalid discovery");
+                        }
+
+                        discovery =
+                            response.data.discovery.printers;
+
+                        const available = discovery.filter(
+                            printer => printer.available === true
+                        );
+
+                        add(
+                            "Available printers",
+                            "الطابعات المتاحة",
+                            available.length ? "pass" : "fail",
+                            available.length + " / " + discovery.length
+                        );
+
+                        for (const printer of discovery) {
+                            add(
+                                String(printer.name || "Printer"),
+                                String(printer.name || "طابعة"),
+                                printer.available === true
+                                    ? "pass" : "warn",
+                                String(printer.status || "")
+                            );
+                        }
+
+                    } catch (_) {
+                        add(
+                            "Printer discovery",
+                            "اكتشاف الطابعات",
+                            "skip"
+                        );
+                    }
+
+                } else {
+                    add("Device pairing", "ربط الجهاز", "skip");
+                    add("Site identity", "تطابق الموقع", "skip");
+                    add("Device identity", "تطابق الجهاز", "skip");
+                    add("Public key match", "تطابق مفاتيح التحقق", "skip");
+                    add("Print intake", "استقبال أوامر الطباعة", "skip");
+                    add("Printer discovery", "اكتشاف الطابعات", "skip");
+                }
+
+                add(
+                    "Receipt printer assignment",
+                    "تعيين طابعة الإيصالات",
+                    "skip",
+                    tr(
+                        "Check assignment inside NOZOM Print.",
+                        "راجع الطابعة المحددة داخل تطبيق NOZOM Print."
+                    )
+                );
+
+                if (opts.kitchen) {
+                    add(
+                        "Kitchen printer assignment",
+                        "تعيين طابعة المطبخ",
+                        "skip",
+                        tr(
+                            "Check assignment inside NOZOM Print.",
+                            "راجع الطابعة المحددة داخل تطبيق NOZOM Print."
+                        )
+                    );
+                }
+
+            } catch (_) {
+                add(
+                    "Diagnostic execution",
+                    "تنفيذ اختبار الاتصال",
+                    "fail"
+                );
+
+            } finally {
+                testing = false;
+                render();
+                dialog.get_primary_btn().prop("disabled", false);
+            }
+        }
+
+        dialog.set_primary_action(
+            tr("Retry", "إعادة الاختبار"),
+            run
+        );
+
+        dialog.show();
+        await run();
+    }
+
+
     async function connect_device(opts = {}) {
         const fallbackBase = "http://127.0.0.1:17355";
 
@@ -230,6 +693,36 @@ nozom_pos.printing = (() => {
         const info = bootstrap.message || {};
 
         if (!info.pairing_available) {
+            const technicalEntitlementError = [
+                "CORE_LICENSING_UNAVAILABLE",
+                "SUBSCRIPTION_SNAPSHOT_UNAVAILABLE",
+                "SUBSCRIPTION_SOURCE_UNAVAILABLE",
+                "APPLICATION_ENTITLEMENTS_UNAVAILABLE"
+            ].includes(info.entitlement?.code);
+
+            if (
+                info.entitlement?.ok === false &&
+                technicalEntitlementError
+            ) {
+                const ar = String(
+                    frappe.boot?.lang || ""
+                ).toLowerCase().startsWith("ar")
+                    || document.documentElement.dir === "rtl";
+
+                frappe.msgprint({
+                    title: __("NOZOM Print"),
+                    indicator: "orange",
+                    message: ar
+                        ? "تعذر التحقق من صلاحية الطباعة حالياً. يرجى إعادة المحاولة."
+                        : "Print entitlement verification is temporarily unavailable. Please retry."
+                });
+
+                return {
+                    ok: false,
+                    code: info.entitlement.code
+                };
+            }
+
             if (info.entitlement?.ok === false) {
                 show_renew_dialog(info.entitlement.message, info.billing_url);
             } else {
@@ -282,6 +775,30 @@ nozom_pos.printing = (() => {
         }
 
         if (!request.ok || !request.data?.ok) {
+            const pairingMessage = String(
+                request.data?.message || ""
+            );
+
+            if (/already paired/i.test(pairingMessage)) {
+                const ar = String(
+                    frappe.boot?.lang || ""
+                ).toLowerCase().startsWith("ar")
+                    || document.documentElement.dir === "rtl";
+
+                frappe.msgprint({
+                    title: __("NOZOM Print"),
+                    indicator: "orange",
+                    message: ar
+                        ? "التطبيق مرتبط بالفعل. افتح تطبيق طباعة نُظُم وافصل الربط الحالي، ثم أعد اختبار الاتصال."
+                        : "The app is already paired. Disconnect the existing pairing in NOZOM Print, then retry."
+                });
+
+                return {
+                    ok: false,
+                    code: "DEVICE_ALREADY_PAIRED"
+                };
+            }
+
             frappe.msgprint(
                 request.data?.message ||
                 __("NOZOM Print connection request failed.")
@@ -650,6 +1167,7 @@ nozom_pos.printing = (() => {
 		windows_print,
 		local_pipeline_print,
 		nozom_print,
+		test_connection,
 		connect_device,
 		has_device_token: () => Boolean(memory_device_token),
 		clear_device_token: () => {

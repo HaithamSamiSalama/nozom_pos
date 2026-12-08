@@ -18,29 +18,112 @@ frappe.ui.form.on("POS Profile", {
 });
 
 function render_nozom_print_connect_button(frm) {
-    // Legacy button cleanup. Connection is managed by the POS
-    // print router when NOZOM Print is selected.
+    const arabic = String(
+        frappe.boot?.lang ||
+        document.documentElement.lang ||
+        ""
+    ).toLowerCase().startsWith("ar")
+        || document.documentElement.dir === "rtl";
+
+    const tr = (en, ar) => arabic ? ar : en;
+
     frm.remove_custom_button(__("Connect NOZOM Print Device"));
 
     const field = frm.fields_dict.nozom_printing_method;
     const $wrapper = field?.$wrapper;
+
     if (!$wrapper) return;
 
-    const $control = $wrapper.find(".control-input").first();
-    $control.find(".nozom-print-connect-inline").remove();
+    $wrapper.find(".nozom-print-connect-inline").remove();
 
-    $control.css({
-        display: "",
-        gridTemplateColumns: "",
-        alignItems: "",
-        gap: "",
-        direction: "",
+    if (frm.doc.nozom_printing_method !== "NOZOM Print") return;
+
+    const $container = $("<div>")
+        .addClass("nozom-print-connect-inline")
+        .css({
+            marginTop: "10px",
+            marginBottom: "8px"
+        });
+
+    const $button = $("<button>")
+        .attr("type", "button")
+        .addClass("btn btn-primary")
+        .css({
+            minHeight: "44px",
+            padding: "10px 18px",
+            width: "100%",
+            maxWidth: "420px",
+            whiteSpace: "normal"
+        })
+        .text(tr(
+            "Test NOZOM Print Connection",
+            "اختبار الاتصال مع طباعة نُظُم"
+        ));
+
+    $button.on("click", async function () {
+        if (frm.is_new()) {
+            frappe.msgprint(tr(
+                "Save the POS Profile before testing the connection.",
+                "يرجى حفظ إعدادات نقطة البيع قبل اختبار الاتصال."
+            ));
+            return;
+        }
+
+        $button.prop("disabled", true);
+
+        try {
+            if (frm.is_dirty()) {
+                const response = await frappe.call({
+                    method:
+                        "nozom_pos.api.nozom_print.get_printing_method",
+                    args: {
+                        pos_profile: frm.doc.name
+                    }
+                });
+
+                if (
+                    response.message?.printing_method !== "NOZOM Print"
+                ) {
+                    frappe.msgprint(tr(
+                        "Save the printing method before testing the connection.",
+                        "يرجى حفظ طريقة الطباعة قبل اختبار الاتصال."
+                    ));
+                    return;
+                }
+            }
+
+            if (!window.nozom_pos?.printing?.test_connection) {
+                await frappe.require(
+                    "/assets/nozom_pos/js/printing/print_router.js"
+                );
+            }
+
+            if (!window.nozom_pos?.printing?.test_connection) {
+                throw new Error("Connection test module unavailable");
+            }
+
+            await nozom_pos.printing.test_connection({
+                pos_profile: frm.doc.name,
+                kitchen: Boolean(frm.doc.print_format_2)
+            });
+
+        } catch (_) {
+            frappe.msgprint({
+                title: __("NOZOM Print"),
+                indicator: "red",
+                message: tr(
+                    "Connection test could not start.",
+                    "تعذر بدء اختبار الاتصال."
+                )
+            });
+
+        } finally {
+            $button.prop("disabled", false);
+        }
     });
 
-    $control.find("select").first().css({
-        width: "",
-        minWidth: "",
-    });
+    $container.append($button);
+    $wrapper.append($container);
 }
 
 function render_nozom_print_logo_preview(frm) {
