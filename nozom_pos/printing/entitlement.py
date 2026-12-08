@@ -64,6 +64,15 @@ def _denied(
 	message_ar: str,
 	details: dict[str, Any] | None = None,
 ) -> EntitlementResult:
+	renewal_codes = {
+	    "SITE_SUBSCRIPTION_BLOCKED",
+	    "SITE_SUBSCRIPTION_INACTIVE",
+	    "NOZOM_POS_ENTITLEMENT_MISSING",
+	    "NOZOM_PRINT_ENTITLEMENT_MISSING",
+	    "NOZOM_PRINT_NOT_ENTITLED",
+	    "STORE_ENTITLEMENT_MISSING",
+	}
+	renewal_required = code in renewal_codes
 	message = message_ar if _is_arabic() else message_en
 	return EntitlementResult(
 		ok=False,
@@ -72,8 +81,8 @@ def _denied(
 		message=message,
 		message_en=message_en,
 		message_ar=message_ar,
-		billing_url=customer_dashboard_billing_url(),
-		renew_required=True,
+		billing_url=customer_dashboard_billing_url() if renewal_required else None,
+		renew_required=renewal_required,
 		details=details or {},
 	)
 
@@ -111,7 +120,7 @@ def check_nozom_print_entitlement(
 		from nozom_core.integrations.optional_app_http_guard import (
 			evaluate_optional_app_access,
 		)
-		from nozom_core.integrations.subscription_client import get_subscription_snapshot
+		from nozom_core.entitlements.subscription import get_subscription_status
 	except Exception:
 		return _denied(
 			"CORE_LICENSING_UNAVAILABLE",
@@ -126,7 +135,7 @@ def check_nozom_print_entitlement(
 		)
 
 	try:
-		snapshot = get_subscription_snapshot(force_refresh=False)
+		snapshot = get_subscription_status(force_refresh=False)
 	except Exception:
 		frappe.log_error(
 			title="NOZOM Print subscription snapshot failure",
@@ -136,44 +145,42 @@ def check_nozom_print_entitlement(
 			"SUBSCRIPTION_SNAPSHOT_UNAVAILABLE",
 			message_en=(
 				"NOZOM Print cannot verify the site subscription right now. "
-				"Try again shortly, or renew from the NOZOM Cloud customer dashboard."
+				"Please try again shortly."
 			),
 			message_ar=(
 				"لا يمكن التحقق من اشتراك الموقع لـ نُظُم للطباعة حالياً. "
-				"حاول مرة أخرى بعد قليل، أو جدّد من لوحة عملاء نُظُم كلاود."
+				"يرجى إعادة المحاولة بعد قليل."
 			),
 		)
 
-	if not getattr(snapshot, "source_available", False) and not getattr(
-		snapshot, "from_cache", False
-	):
+	if not snapshot.get("source_available", False) and not snapshot.get("from_cache", False):
 		return _denied(
 			"SUBSCRIPTION_SOURCE_UNAVAILABLE",
 			message_en=(
 				"NOZOM Print requires a reachable NOZOM Cloud subscription status. "
-				"Renew or reactivate from the NOZOM Cloud customer dashboard."
+				"Please try again shortly."
 			),
 			message_ar=(
 				"نُظُم للطباعة يتطلب حالة اشتراك يمكن الوصول إليها من نُظُم كلاود. "
-				"جدّد أو أعد التفعيل من لوحة عملاء نُظُم كلاود."
+				"يرجى إعادة المحاولة بعد قليل."
 			),
 		)
 
-	if bool(getattr(snapshot, "blocked", False)):
-		msg_en = cstr(getattr(snapshot, "message", None)) or (
+	if bool(snapshot.get("blocked", False)):
+		msg_en = cstr(snapshot.get("message")) or (
 			"This site subscription is blocked. Renew from the NOZOM Cloud customer dashboard."
 		)
-		msg_ar = cstr(getattr(snapshot, "message_ar", None)) or (
+		msg_ar = cstr(snapshot.get("message_ar")) or (
 			"اشتراك هذا الموقع موقوف. جدّد من لوحة عملاء نُظُم كلاود."
 		)
 		return _denied(
 			"SITE_SUBSCRIPTION_BLOCKED",
 			message_en=msg_en,
 			message_ar=msg_ar,
-			details={"status": cstr(getattr(snapshot, "status", "") or "")},
+			details={"status": cstr(snapshot.get("status", "") or "")},
 		)
 
-	status = cstr(getattr(snapshot, "status", "") or "").upper()
+	status = cstr(snapshot.get("status", "") or "").upper()
 	if status in {"EXPIRED", "SUSPENDED", "CANCELLED", "CANCELED"}:
 		return _denied(
 			"SITE_SUBSCRIPTION_INACTIVE",
@@ -188,17 +195,40 @@ def check_nozom_print_entitlement(
 			details={"status": status},
 		)
 
+
+	# Core owns the secure local-development decision.
+	# Production still requires the trusted Cloud app contract.
+	provider = cstr(snapshot.get("provider") or "")
+
+	if provider in {
+		"local_development",
+		"local_development_preview",
+	}:
+		from nozom_core.entitlements.subscription import (
+			_is_local_development_site,
+		)
+
+		if (
+			_is_local_development_site()
+			and status in {"ACTIVE", "TRIAL", "ACTIVE_TRIAL"}
+			and not snapshot.get("blocked")
+		):
+			return _ok({
+				"site_status": status,
+				"authorization_mode": "local_development",
+			})
+
 	contract = get_application_entitlements(force_refresh=False)
 	if contract is None:
 		return _denied(
 			"APPLICATION_ENTITLEMENTS_UNAVAILABLE",
 			message_en=(
 				"NOZOM Print cannot verify application entitlements from NOZOM Core. "
-				"Activate the required applications from the NOZOM Cloud customer dashboard."
+				"Application entitlement verification is temporarily unavailable."
 			),
 			message_ar=(
 				"لا يمكن التحقق من صلاحيات التطبيقات عبر نُظُم كور. "
-				"فعّل التطبيقات المطلوبة من لوحة عملاء نُظُم كلاود."
+				"يرجى إعادة المحاولة بعد قليل."
 			),
 		)
 
@@ -266,7 +296,7 @@ def check_nozom_print_entitlement(
 
 	return _ok(
 		{
-			"site_status": status or cstr(getattr(snapshot, "status", "") or ""),
+			"site_status": status or cstr(snapshot.get("status", "") or ""),
 			"pos_app_id": pos_row.app_id,
 			"print_app_id": print_row.app_id,
 		}

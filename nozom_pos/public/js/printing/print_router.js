@@ -723,7 +723,8 @@ nozom_pos.printing = (() => {
                 };
             }
 
-            if (info.entitlement?.ok === false) {
+            if (info.entitlement?.ok === false &&
+                info.entitlement?.renew_required === true) {
                 show_renew_dialog(info.entitlement.message, info.billing_url);
             } else {
                 frappe.msgprint(

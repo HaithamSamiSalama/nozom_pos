@@ -158,8 +158,8 @@ def request_print_job(
 			"message": entitlement.get("message"),
 			"message_en": entitlement.get("message_en"),
 			"message_ar": entitlement.get("message_ar"),
-			"billing_url": entitlement.get("billing_url") or customer_dashboard_billing_url(),
-			"renew_required": True,
+			"billing_url": entitlement.get("billing_url"),
+			"renew_required": entitlement.get("renew_required") is True,
 			"job": None,
 		}
 
