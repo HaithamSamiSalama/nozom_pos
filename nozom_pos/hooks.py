@@ -30,14 +30,21 @@ override_doctype_class = {
     "Sales Invoice": "nozom_pos.overrides.sales_invoice.SalesInvoice",
     "POS Invoice": "nozom_pos.overrides.sales_invoice.POSInvoice",
     "POS Invoice Merge Log": "nozom_pos.overrides.pos_invoice_merge_log.POSInvoiceMergeLog",
+    "POS Closing Entry": "nozom_pos.overrides.pos_closing_entry.POSClosingEntry",
+}
+
+# Commerce Stage 02: closing invoice fetch uses profile/opening resolver.
+override_whitelisted_methods = {
+    "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices": (
+        "nozom_pos.overrides.pos_closing_entry.get_invoices"
+    ),
 }
 
 
 # Apps
 # ------------------
 
-# required_apps = []
-
+required_apps = ["erpnext", "nozom_core"]
 # Each item in the list will be shown as an app in the apps page
 # add_to_apps_screen = [
 # 	{

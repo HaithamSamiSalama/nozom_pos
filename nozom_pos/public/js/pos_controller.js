@@ -128,7 +128,24 @@ erpnext.PointOfSale.Controller = class {
 			this.allow_negative_stock = flt(message.allow_negative_stock) || false;
 		});
 
-		const invoice_doctype = await frappe.db.get_single_value("POS Settings", "invoice_type");
+		// Stage 02: profile/opening resolver — never temporarily rewrite POS Settings.
+		let invoice_doctype = "POS Invoice";
+		try {
+			const mode_res = await frappe.call({
+				method: "nozom_core.commerce.runtime.get_effective_invoice_mode",
+				args: {
+					pos_profile: this.pos_profile,
+					pos_opening_entry: this.pos_opening || this.pos_opening_entry || null,
+				},
+			});
+			invoice_doctype =
+				mode_res?.message?.frm_doctype ||
+				mode_res?.message?.mode ||
+				invoice_doctype;
+		} catch (e) {
+			console.error("NOZOM commerce invoice mode resolve failed", e);
+			throw e;
+		}
 
 		frappe.call({
 			method: "erpnext.selling.page.point_of_sale.point_of_sale.get_pos_profile_data",

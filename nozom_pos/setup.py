@@ -147,53 +147,9 @@ def _invoice_owned_fields():
 
 NOZOM_POS_CUSTOM_FIELDS = {
 	"POS Profile": [
-		# ── Tab: NOZOM Setting ───────────────────────────────────────────────
-		{
-			"fieldname": "nozom_setting_tab",
-			"label": "NOZOM Setting",
-			"fieldtype": "Tab Break",
-			"insert_after": "utm_medium",
-		},
-		# ── Section: Printing ────────────────────────────────────────────────
-		{
-			"fieldname": "nozom_pos_printing_section",
-			"label": "Printing",
-			"fieldtype": "Section Break",
-			"insert_after": "nozom_setting_tab",
-		},
-		# print_format_2 is a LEGACY field (not owned). It is anchored to
-		# nozom_pos_printing_section via LEGACY_FIELDS_NOT_REMOVED above.
-		{
-			"fieldname": "nozom_printing_method",
-			"label": "Printing Method",
-			"fieldtype": "Select",
-			"options": "Browser Printing\nWindows Printing\nNOZOM Print",
-			"default": "Browser Printing",
-			"insert_after": "print_format_2",
-			"description": "Browser Printing is the default for existing customers. NOZOM Print requires an active Cloud entitlement and the local NOZOM Print app.",
-		},
-		{
-			"fieldname": "nozom_print_logo",
-			"label": "Print Logo",
-			"fieldtype": "Attach Image",
-			"insert_after": "nozom_printing_method",
-			"description": "Logo shown at the top of NOZOM POS receipts.",
-		},
-		{
-			"fieldname": "nozom_print_logo_size",
-			"label": "Logo Size",
-			"fieldtype": "Int",
-			"default": "55",
-			"insert_after": "nozom_print_logo",
-			"description": "Receipt logo height in pixels.",
-		},
-		{
-			"fieldname": "nozom_print_logo_preview",
-			"label": "Print Logo Preview",
-			"fieldtype": "HTML",
-			"insert_after": "nozom_print_logo_size",
-		},
-		# ── Section: Security ────────────────────────────────────────────────
+		# Shared NOZOM Settings (tab, printing, period, scale, discount) are
+		# owned by nozom_core. POS keeps only POS-specific security fields.
+		# Uninstall must NOT delete Core-owned shared fields.
 		{
 			"fieldname": "nozom_pos_security_section",
 			"label": "Security",

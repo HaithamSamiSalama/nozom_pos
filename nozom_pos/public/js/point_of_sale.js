@@ -147,6 +147,16 @@ frappe.pages["point-of-sale"].on_page_show = function (wrapper) {
 $(document).on("page-change", () => {
 	const on_pos = frappe.get_route_str() === "point-of-sale";
 	set_nozom_pos_page_chrome(on_pos);
+
+	// NOZOM_OFFLINE_ROUTE_SCOPE
+	const offline = window.nozom_pos?.offline;
+	if (on_pos) {
+		offline?.guards?.set_online?.(
+			offline?.network?.is_online?.() ?? true
+		);
+	} else {
+		offline?.guards?.disable?.();
+	}
 	if (!on_pos) {
 		// Restore in-memory Desk language — never wrote User language
 		nozom_pos.i18n?.restore_desk_language?.();

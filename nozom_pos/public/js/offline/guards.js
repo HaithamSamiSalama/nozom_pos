@@ -15,7 +15,13 @@ nozom_pos.offline.guards = (() => {
 			"Internet connection is unavailable. You can continue selling offline, but this action is disabled until the connection is restored."
 		);
 
+	// NOZOM_OFFLINE_ROUTE_SCOPE
+	function on_pos_page() {
+		return frappe.get_route_str?.() === "point-of-sale";
+	}
+
 	function show_blocked() {
+		if (!on_pos_page()) return;
 		const msg = MSG();
 		// Blocking dialog only — no floating toast
 		frappe.msgprint({
@@ -35,14 +41,14 @@ nozom_pos.offline.guards = (() => {
 	}
 
 	function on_beforeunload(e) {
-		if (!enabled) return;
+		if (!enabled || !on_pos_page()) return;
 		e.preventDefault();
 		e.returnValue = MSG();
 		return MSG();
 	}
 
 	function on_keydown(e) {
-		if (!enabled) return;
+		if (!enabled || !on_pos_page()) return;
 		const key = (e.key || "").toLowerCase();
 		const reload =
 			key === "f5" || ((e.ctrlKey || e.metaKey) && key === "r") || ((e.ctrlKey || e.metaKey) && key === "f5");
@@ -54,7 +60,7 @@ nozom_pos.offline.guards = (() => {
 	}
 
 	function on_popstate() {
-		if (!enabled) return;
+		if (!enabled || !on_pos_page()) return;
 		history.pushState({ nozom_pos_guard: 1 }, "", location.href);
 		show_blocked();
 	}
@@ -75,7 +81,7 @@ nozom_pos.offline.guards = (() => {
 		close_btn.off("click.nozom_guard").on("click.nozom_guard", async function (e) {
 			// Online: allow Close POS popup to open (it handles pending-sales UX).
 			// Offline: block Close POS — closing requires the server.
-			if (!enabled) return;
+			if (!enabled || !on_pos_page()) return;
 			e.preventDefault();
 			e.stopImmediatePropagation();
 			show_blocked();
@@ -84,6 +90,10 @@ nozom_pos.offline.guards = (() => {
 	}
 
 	function enable() {
+		if (!on_pos_page()) {
+			disable();
+			return;
+		}
 		if (enabled) {
 			set_close_btn_state();
 			return;
@@ -100,6 +110,10 @@ nozom_pos.offline.guards = (() => {
 	}
 
 	function disable() {
+		if (popstate_bound) {
+			window.removeEventListener("popstate", on_popstate);
+			popstate_bound = false;
+		}
 		if (!enabled) {
 			set_close_btn_state();
 			return;
@@ -111,7 +125,7 @@ nozom_pos.offline.guards = (() => {
 	}
 
 	function set_online(online) {
-		if (online) disable();
+		if (online || !on_pos_page()) disable();
 		else enable();
 	}
 
@@ -131,7 +145,7 @@ nozom_pos.offline.guards = (() => {
 	}
 
 	function is_enabled() {
-		return enabled;
+		return enabled && on_pos_page();
 	}
 
 	return {
