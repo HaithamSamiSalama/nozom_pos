@@ -357,6 +357,9 @@ nozom_pos.i18n = (() => {
 			ctrl?.item_selector?.refresh_i18n_labels?.();
 			ctrl?.past_order_list?.refresh_i18n_labels?.();
 			ctrl?.order_summary?.refresh_i18n_labels?.();
+			ctrl?.refresh_cashier_tab_labels?.();
+			ctrl?.refresh_cashier_tab_summary?.(ctrl?.frm);
+			ctrl?.sync_cashier_tabs?.();
 			nozom_pos.offline?.status_ui?.update?.({});
 			nozom_pos.offline?.refresh_status?.();
 			nozom_pos.set_brand_page_title?.(ctrl?.page);

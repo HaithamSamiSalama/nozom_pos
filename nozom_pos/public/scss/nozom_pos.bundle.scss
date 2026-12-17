@@ -1185,9 +1185,9 @@ body.nozom-pos-page-active {
     padding: 1%;
 
     section {
-        min-height: 30rem;
-        height: calc(100vh - 5rem);
-        max-height: calc(100vh - 5rem);
+        min-height: 0;
+        height: calc(100dvh - var(--nozom-pos-chrome, 5.75rem));
+        max-height: calc(100dvh - var(--nozom-pos-chrome, 5.75rem));
     }
 
     .frappe-control {
@@ -2198,20 +2198,23 @@ body.nozom-pos-page-active {
                         >.grand-total-container {
                             display: flex;
                             align-items: baseline;
-                            justify-content: flex-start;
-                            gap: 0.65rem;
+                            justify-content: space-between;
+                            gap: 0.45rem;
                             padding: 0.15rem 0;
                             font-weight: 500;
                             font-size: var(--text-sm);
+                            min-width: 0;
 
                             > div:first-child {
-                                flex: 0 1 auto;
-                                white-space: nowrap;
+                                flex: 1 1 auto;
+                                min-width: 0;
+                                overflow-wrap: anywhere;
                             }
 
                             > div:last-child {
                                 flex: 0 0 auto;
                                 font-variant-numeric: tabular-nums;
+                                white-space: nowrap;
                             }
                         }
 
@@ -3676,8 +3679,12 @@ body.nozom-pos-page-active {
 @media screen and (max-width: 1200px) {
     .point-of-sale-app {
         >.items-selector {
-            >.items-container {
-                grid-template-columns: repeat(3, minmax(0, 1fr));
+            .items-selector-content > .items-container.show-item-image {
+                grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+            }
+
+            .items-selector-content > .items-container.hide-item-image {
+                grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)) !important;
             }
         }
     }
@@ -3685,19 +3692,20 @@ body.nozom-pos-page-active {
 
 @media screen and (max-width: 620px) {
     .point-of-sale-app {
-        grid-template-columns: repeat(1, minmax(0, 1fr));
+        grid-template-columns: minmax(0, 1fr);
 
         >.items-selector {
-            grid-column: span 6 / span 1 !important;
+            grid-column: 1 / -1 !important;
 
-            >.items-container {
-                grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+            .items-selector-content > .items-container.show-item-image,
+            .items-selector-content > .items-container.hide-item-image {
+                grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)) !important;
             }
         }
 
         >.item-details-container,
-        .customer-cart-container {
-            grid-column: span 6 / span 1;
+        >.customer-cart-container {
+            grid-column: 1 / -1;
         }
 
         >.payment-container {
@@ -7912,7 +7920,7 @@ html[dir="ltr"] body.nozom-pos-page-active {
     display: grid !important;
 
     grid-template-columns:
-        repeat(auto-fill, minmax(105px, 1fr)) !important;
+        repeat(auto-fill, minmax(120px, 1fr)) !important;
 
     grid-auto-rows: max-content !important;
     align-content: start !important;
@@ -9660,5 +9668,786 @@ body.nozom-pos-page-active .point-of-sale-app {
 		font-size: 12px;
 		color: var(--text-muted);
 		line-height: 1.5;
+	}
+}
+
+/* =========================================================
+   NOZOM POS RESPONSIVE LAYOUT (local audit fix)
+   - Container queries for cart/product panes
+   - Adaptive category strip on narrow widths
+   - Stacked POS shell on tablet portrait / phone
+   - Bottom chrome clearance; AR RTL + EN LTR safe
+   ========================================================= */
+
+.point-of-sale-app {
+	--nozom-pos-chrome: 5.75rem;
+	width: 100%;
+	max-width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
+}
+
+.point-of-sale-app > .items-selector {
+	container-type: inline-size;
+	container-name: nozom-items;
+	min-width: 0;
+}
+
+.point-of-sale-app > .customer-cart-container {
+	container-type: inline-size;
+	container-name: nozom-cart;
+	min-width: 0;
+}
+
+/* Keep product + cart panes from forcing horizontal page scroll */
+.page-container[data-page-route="point-of-sale"] .layout-main-section,
+.page-container[data-page-route="point-of-sale"] .page-body {
+	max-width: 100%;
+	min-width: 0;
+	overflow-x: hidden;
+}
+
+.page-container[data-page-route="point-of-sale"] .point-of-sale-app {
+	max-width: 100%;
+	min-width: 0;
+	/* Avoid overflow-x: clip here — it breaks position:sticky for checkout */
+	overflow-x: visible;
+}
+
+/* Narrow cart column: stack totals/actions before labels collide */
+@container nozom-cart (max-width: 300px) {
+	.cart-footer-grid {
+		grid-template-columns: 1fr !important;
+	}
+
+	.cart-totals-card {
+		.net-total-container,
+		.item-qty-total-container,
+		.grand-total-container {
+			justify-content: space-between !important;
+			gap: 0.35rem !important;
+			font-size: var(--text-sm) !important;
+		}
+	}
+
+	.cart-actions-card .cart-action-buttons .btn,
+	.cart-actions-card .nozom-invoice-discount-btn,
+	.cart-actions-card .nozom-clear-cart-btn,
+	.cart-actions-card .nozom-save-draft-btn {
+		min-height: 40px !important;
+	}
+
+	.checkout-btn,
+	.edit-cart-btn {
+		min-height: 44px !important;
+	}
+}
+
+/* Items pane: collapse fixed category column into a horizontal strip.
+   Note: @container styles descendants only — parent flex-direction is set in media queries. */
+@container nozom-items (max-width: 640px) {
+	.item-group-column {
+		width: 100% !important;
+		max-width: 100% !important;
+		height: auto !important;
+		max-height: none !important;
+		flex: 0 0 auto !important;
+		flex-direction: row !important;
+		flex-wrap: nowrap !important;
+		overflow-x: auto !important;
+		overflow-y: hidden !important;
+		gap: 0.4rem !important;
+		padding: 0.45rem 0.55rem !important;
+		-webkit-overflow-scrolling: touch;
+		scrollbar-width: thin;
+	}
+
+	.item-group-column .item-group-btn {
+		flex: 0 0 auto !important;
+		white-space: nowrap !important;
+		padding: 0.45rem 0.75rem !important;
+		min-height: 36px;
+	}
+
+	.items-selector-content {
+		flex: 1 1 auto !important;
+		min-height: 0 !important;
+		width: 100% !important;
+	}
+}
+
+@container nozom-items (max-width: 520px) {
+	.items-selector-content > .items-container.hide-item-image,
+	.items-selector-content > .items-container.show-item-image {
+		grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)) !important;
+		gap: 0.55rem !important;
+	}
+}
+
+/* Laptop / compact desktop: give cart more column share */
+@media screen and (max-width: 1366px) {
+	.point-of-sale-app {
+		>.items-selector {
+			grid-column: span 6 / span 6;
+		}
+
+		>.customer-cart-container {
+			grid-column: span 4 / span 4;
+		}
+
+		>.items-selector .item-group-column {
+			width: 168px;
+		}
+	}
+}
+
+/* Small laptop / large tablet landscape: category strip on top of products */
+@media screen and (max-width: 1100px) {
+	.point-of-sale-app {
+		>.items-selector {
+			flex-direction: column;
+
+			.item-group-column {
+				width: 100% !important;
+				max-width: 100% !important;
+				height: auto !important;
+				flex: 0 0 auto !important;
+				flex-direction: row !important;
+				flex-wrap: nowrap !important;
+				overflow-x: auto !important;
+				overflow-y: hidden !important;
+				gap: 0.4rem !important;
+				padding: 0.45rem 0.55rem !important;
+			}
+
+			.item-group-column .item-group-btn {
+				flex: 0 0 auto;
+				white-space: nowrap;
+				min-height: 36px;
+			}
+		}
+
+		>.customer-cart-container {
+			.cart-footer-grid {
+				grid-template-columns: 1fr;
+			}
+		}
+	}
+}
+
+/* Tablet portrait + narrow windows: stack catalog above cart */
+@media screen and (max-width: 900px),
+	screen and (max-width: 1024px) and (orientation: portrait) {
+	.point-of-sale-app {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 0.65rem;
+		padding: 0.55rem;
+		padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+		height: auto;
+		min-height: calc(100dvh - var(--nozom-pos-chrome, 5.75rem));
+		overflow-x: visible;
+		overflow-y: visible;
+
+		> section {
+			grid-column: 1 / -1 !important;
+			width: 100%;
+			min-width: 0;
+			height: auto !important;
+			max-height: none !important;
+			min-height: 0 !important;
+		}
+
+		>.items-selector {
+			display: flex;
+			flex-direction: column;
+			min-height: min(48vh, 26rem);
+			max-height: min(58vh, 34rem);
+
+			.item-group-column {
+				width: 100% !important;
+				max-width: 100% !important;
+				height: auto !important;
+				flex-direction: row !important;
+				flex-wrap: nowrap !important;
+				overflow-x: auto !important;
+				overflow-y: hidden !important;
+				flex: 0 0 auto !important;
+				gap: 0.4rem !important;
+				padding: 0.45rem 0.55rem !important;
+			}
+
+			.item-group-column .item-group-btn {
+				flex: 0 0 auto;
+				white-space: nowrap;
+				min-height: 36px;
+			}
+
+			.items-selector-content {
+				flex: 1 1 auto;
+				min-height: 0;
+			}
+
+			.items-selector-content > .items-container.hide-item-image,
+			.items-selector-content > .items-container.show-item-image {
+				grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)) !important;
+			}
+		}
+
+		>.customer-cart-container {
+			min-height: 0;
+			padding-bottom: 0.25rem;
+
+			>.cart-container {
+				height: auto !important;
+				min-height: 18rem;
+				position: relative;
+
+				>.abs-cart-container {
+					position: relative !important;
+					height: auto !important;
+					min-height: 16rem;
+					width: 100%;
+				}
+			}
+
+			.cart-footer-grid {
+				grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+			}
+
+			.checkout-btn,
+			.edit-cart-btn {
+				min-height: 48px !important;
+			}
+		}
+	}
+
+	/* Clear Desk / Style bottom chrome so checkout stays reachable */
+	.page-container[data-page-route="point-of-sale"] .page-body,
+	.page-container[data-page-route="point-of-sale"] .layout-main-section {
+		padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px)) !important;
+	}
+}
+
+/* Phone */
+@media screen and (max-width: 620px) {
+	.point-of-sale-app {
+		padding: 0.4rem;
+		gap: 0.5rem;
+
+		>.items-selector {
+			min-height: min(36vh, 18rem);
+			max-height: min(42vh, 22rem);
+
+			.items-selector-content > .items-container.hide-item-image,
+			.items-selector-content > .items-container.show-item-image {
+				grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)) !important;
+				gap: 0.5rem !important;
+				padding: 0.5rem !important;
+			}
+
+			.items-selector-content > .items-container.hide-item-image > .item-wrapper {
+				aspect-ratio: 1 / 1 !important;
+				padding: 0.55rem !important;
+			}
+		}
+
+		>.customer-cart-container {
+			.cart-footer-grid {
+				grid-template-columns: 1fr !important;
+			}
+
+			.cart-totals-card {
+				.net-total-container,
+				.item-qty-total-container,
+				.grand-total-container {
+					justify-content: space-between !important;
+				}
+			}
+
+			.checkout-btn,
+			.edit-cart-btn {
+				min-height: 52px !important;
+				font-size: var(--text-lg) !important;
+				position: relative !important;
+				bottom: auto !important;
+				/* Physical space above fixed desk-mobile-nav */
+				margin-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px)) !important;
+			}
+		}
+	}
+
+	.page-container[data-page-route="point-of-sale"] .page-body,
+	.page-container[data-page-route="point-of-sale"] .layout-main-section {
+		padding-bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px)) !important;
+	}
+
+	.page-container[data-page-route="point-of-sale"] {
+		scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+	}
+}
+
+/* Phone: checkout must remain clickable above desk-mobile-nav */
+@media screen and (max-width: 620px) {
+	body.nozom-pos-page-active .point-of-sale-app .checkout-btn,
+	body.nozom-pos-page-active .point-of-sale-app .edit-cart-btn {
+		position: relative !important;
+		bottom: auto !important;
+		margin-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px)) !important;
+		z-index: 2 !important;
+	}
+}
+
+/* Short viewports (laptop landscape / zoomed) */
+@media screen and (max-height: 760px) {
+	.point-of-sale-app {
+		--nozom-pos-chrome: 5.25rem;
+
+		> section {
+			min-height: 0;
+		}
+	}
+}
+
+/* Touch-friendly controls retained on coarse pointers */
+@media (pointer: coarse) {
+	.point-of-sale-app {
+		.item-group-column .item-group-btn {
+			min-height: 40px;
+		}
+
+		.checkout-btn,
+		.edit-cart-btn {
+			min-height: 48px !important;
+		}
+	}
+}
+
+/* RTL/LTR: keep adaptive strip and stacked panes logical */
+.point-of-sale-app.nozom-pos-rtl,
+.point-of-sale-app[dir="rtl"],
+.nozom-pos-root.nozom-pos-rtl .point-of-sale-app,
+.nozom-pos-root[dir="rtl"] .point-of-sale-app {
+	.item-group-column {
+		direction: rtl;
+	}
+}
+
+.point-of-sale-app:not(.nozom-pos-rtl),
+.point-of-sale-app[dir="ltr"],
+.nozom-pos-root:not(.nozom-pos-rtl) .point-of-sale-app,
+.nozom-pos-root[dir="ltr"] .point-of-sale-app {
+	.item-group-column {
+		direction: ltr;
+	}
+}
+
+/* NOZOM_POS_RESPONSIVE_STAGE2B */
+
+/* Product grid: follow POS language direction. */
+.nozom-pos-root[dir="rtl"] .items-selector-content > .items-container,
+.nozom-pos-surface[dir="rtl"] .items-selector-content > .items-container,
+.nozom-pos-surface.nozom-pos-rtl .items-selector-content > .items-container {
+    direction: rtl;
+}
+
+.nozom-pos-root[dir="ltr"] .items-selector-content > .items-container,
+.nozom-pos-surface[dir="ltr"] .items-selector-content > .items-container,
+.nozom-pos-surface.nozom-pos-ltr .items-selector-content > .items-container {
+    direction: ltr;
+}
+
+/* Prevent product grid overflow. */
+.point-of-sale-app .items-selector-content,
+.point-of-sale-app .items-selector-content > .items-container {
+    min-width: 0;
+}
+
+/* Customer toolbar: adapt without hiding actions. */
+@media screen and (max-width: 900px) {
+    .point-of-sale-app .customer-section .nozom-customer-actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 0.4rem;
+        min-width: 0;
+        max-width: 100%;
+    }
+}
+
+/* Keep action buttons reachable on narrow screens. */
+@media screen and (max-width: 620px) {
+    .point-of-sale-app .customer-section .nozom-customer-actions {
+        justify-content: center;
+    }
+
+    .point-of-sale-app .customer-section .nozom-customer-actions > button {
+        flex-shrink: 0;
+    }
+}
+
+/* =========================================================
+   NOZOM_POS_RESPONSIVE_STAGE3
+   - Narrow Items/Cart cashier tabs (visibility only)
+   - Header wrap so status never overlaps category nav
+   - Preserves Stage 1 / 2B rules; wide layout unchanged
+   ========================================================= */
+
+.nozom-cashier-tabs {
+	display: none;
+	grid-column: 1 / -1;
+	width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
+	gap: 0.35rem;
+	padding: 0.2rem;
+	margin: 0;
+	border: 1px solid var(--border-color, #d1d5db);
+	border-radius: var(--border-radius-md, 8px);
+	background: var(--fg-color, #fff);
+	flex: 0 0 auto;
+}
+
+.nozom-cashier-tab {
+	appearance: none;
+	flex: 1 1 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.4rem;
+	min-width: 0;
+	min-height: 44px;
+	padding: 0.45rem 0.65rem;
+	margin: 0;
+	border: 1px solid transparent;
+	border-radius: calc(var(--border-radius-md, 8px) - 2px);
+	background: transparent;
+	color: var(--text-color, #1f272e);
+	font-weight: 700;
+	font-size: 0.92rem;
+	line-height: 1.2;
+	cursor: pointer;
+	touch-action: manipulation;
+	-webkit-tap-highlight-color: transparent;
+
+	&:focus-visible {
+		outline: 2px solid var(--primary, #2490ef);
+		outline-offset: 2px;
+	}
+
+	&.is-active {
+		background: var(--primary, #2490ef);
+		color: #fff;
+		border-color: var(--primary, #2490ef);
+	}
+}
+
+.nozom-cashier-tab-label {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.nozom-cashier-tab-count {
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 1.35rem;
+	padding: 0.05rem 0.4rem;
+	border-radius: 999px;
+	font-size: 0.72rem;
+	font-weight: 800;
+	font-variant-numeric: tabular-nums;
+	background: color-mix(in srgb, var(--text-color, #1f272e) 12%, transparent);
+	color: inherit;
+}
+
+.nozom-cashier-tab.is-active .nozom-cashier-tab-count {
+	background: rgba(255, 255, 255, 0.92);
+	color: var(--primary, #2490ef);
+}
+
+.nozom-cashier-tab-total {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 0.8rem;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	opacity: 0.92;
+	direction: ltr;
+	unicode-bidi: isolate;
+}
+
+.point-of-sale-app.nozom-cashier-tabs-enabled > .nozom-cashier-tabs {
+	display: flex;
+	align-items: stretch;
+}
+
+.point-of-sale-app.nozom-cashier-tabs-enabled.nozom-tab-items > .customer-cart-container,
+.point-of-sale-app.nozom-cashier-tabs-enabled.nozom-tab-cart > .items-selector {
+	display: none !important;
+}
+
+/* Active pane fills the cashier workspace under the tab bar */
+@media screen and (max-width: 900px),
+	screen and (max-width: 1024px) and (orientation: portrait) {
+	.point-of-sale-app.nozom-cashier-tabs-enabled {
+		>.items-selector,
+		>.customer-cart-container {
+			min-height: min(68vh, 40rem);
+			max-height: none;
+		}
+
+		>.items-selector {
+			min-height: min(70vh, 42rem);
+		}
+
+		>.customer-cart-container {
+			min-height: min(70vh, 42rem);
+
+			>.cart-container {
+				min-height: min(62vh, 36rem);
+
+				>.abs-cart-container {
+					min-height: min(58vh, 34rem);
+				}
+			}
+		}
+	}
+}
+
+@media screen and (max-width: 620px) {
+	.point-of-sale-app.nozom-cashier-tabs-enabled {
+		>.items-selector,
+		>.customer-cart-container {
+			min-height: min(72vh, 36rem);
+			max-height: none;
+		}
+	}
+
+	.nozom-cashier-tab {
+		gap: 0.28rem;
+		padding: 0.4rem 0.45rem;
+		font-size: 0.86rem;
+	}
+
+	.nozom-cashier-tab-total {
+		font-size: 0.72rem;
+	}
+}
+
+/* Header: wrap to a second row; never overlap category / workspace below.
+   No absolute positioning — normal document flow only. */
+@media screen and (max-width: 900px),
+	screen and (max-width: 1024px) and (orientation: portrait) {
+	.page-container[data-page-route="point-of-sale"] {
+		.page-head {
+			height: auto !important;
+			min-height: 0 !important;
+			overflow: visible !important;
+		}
+
+		.page-head .page-head-content {
+			display: flex !important;
+			flex-direction: row !important;
+			flex-wrap: wrap !important;
+			align-items: center !important;
+			align-content: flex-start;
+			justify-content: flex-start;
+			gap: 0.4rem 0.55rem;
+			height: auto !important;
+			min-height: 36px !important;
+			max-height: none !important;
+			overflow: visible !important;
+			overflow-x: visible !important;
+		}
+
+		.page-head .nozom-pos-topbar,
+		.nozom-pos-topbar {
+			flex: 1 1 100%;
+			width: 100%;
+			max-width: 100%;
+			min-width: 0;
+			height: auto !important;
+			min-height: 34px !important;
+			flex-wrap: wrap;
+			overflow: visible;
+		}
+
+		.nozom-pos-topbar__pills {
+			flex: 1 1 auto;
+			flex-wrap: wrap;
+			min-width: 0;
+		}
+
+		.page-head .standard-actions,
+		.page-head .custom-actions {
+			flex: 1 1 auto;
+			flex-wrap: wrap;
+			min-width: 0;
+			max-width: 100%;
+			margin-inline-start: 0 !important;
+			margin-left: 0 !important;
+			margin-right: 0 !important;
+		}
+
+		.nozom-action-menu {
+			flex: 0 0 auto;
+		}
+	}
+}
+
+@media screen and (max-width: 620px) {
+	.page-container[data-page-route="point-of-sale"] {
+		.page-head .nozom-pos-topbar__brand {
+			font-size: 0.92rem;
+		}
+
+		.page-head .nozom-pos-topbar,
+		.nozom-pos-topbar {
+			padding: 0.25rem 0.45rem !important;
+		}
+
+		.page-head .standard-actions,
+		.page-head .custom-actions {
+			width: 100%;
+			justify-content: flex-start;
+		}
+	}
+}
+
+/* RTL/LTR: tab bar follows POS surface direction; totals stay LTR islands */
+.nozom-pos-root[dir="rtl"] .nozom-cashier-tabs,
+.nozom-pos-surface[dir="rtl"] .nozom-cashier-tabs,
+.point-of-sale-app.nozom-pos-rtl > .nozom-cashier-tabs {
+	direction: rtl;
+}
+
+.nozom-pos-root[dir="ltr"] .nozom-cashier-tabs,
+.nozom-pos-surface[dir="ltr"] .nozom-cashier-tabs,
+.point-of-sale-app:not(.nozom-pos-rtl) > .nozom-cashier-tabs {
+	direction: ltr;
+}
+
+/* =========================================================
+   NOZOM_POS_RESPONSIVE_STAGE4
+   Compact header wrap: keep menu+time+date together;
+   preserve logo + connection indicators; cut vertical whitespace;
+   wide layout unchanged; cashier tabs/cart untouched.
+   ========================================================= */
+@media screen and (max-width: 900px),
+	screen and (max-width: 1024px) and (orientation: portrait) {
+	.page-container[data-page-route="point-of-sale"] {
+		.page-head {
+			height: auto !important;
+			min-height: 0 !important;
+		}
+
+		.page-head .page-head-content {
+			gap: 0.18rem 0.35rem !important;
+			row-gap: 0.18rem !important;
+			align-content: center;
+			padding-block: 0.12rem !important;
+			min-height: 0 !important;
+		}
+
+		/* Share a row with actions when possible — avoid forced full-width first row */
+		.page-head .nozom-pos-topbar,
+		.nozom-pos-topbar {
+			flex: 1 1 auto !important;
+			width: auto !important;
+			max-width: 100%;
+			min-height: 28px !important;
+			height: auto !important;
+			padding: 0.1rem 0.35rem !important;
+			gap: 0.25rem !important;
+		}
+
+		.page-head .nozom-pos-topbar__logo,
+		.nozom-pos-topbar__logo {
+			width: 20px !important;
+			height: 20px !important;
+			flex: 0 0 auto;
+		}
+
+		.page-head .nozom-pos-topbar__brand,
+		.nozom-pos-topbar__brand {
+			font-size: 0.86rem !important;
+		}
+
+		.nozom-pos-topbar__pills {
+			gap: 0.2rem !important;
+		}
+
+		.nozom-pill {
+			min-height: 22px !important;
+			height: 22px !important;
+			padding: 0 6px !important;
+			font-size: 0.7rem !important;
+		}
+
+		.page-head .standard-actions,
+		.page-head .custom-actions {
+			flex: 0 1 auto !important;
+			width: auto !important;
+			max-width: 100%;
+			gap: 0.25rem !important;
+			margin-inline-start: auto !important;
+		}
+
+		/* Menu + clock stay one unit — never split across wrap lines */
+		.nozom-action-menu {
+			flex: 0 0 auto !important;
+			flex-wrap: nowrap !important;
+			gap: 6px !important;
+			align-items: center;
+			white-space: nowrap;
+		}
+
+		.nozom-menu-toggle {
+			width: 32px !important;
+			height: 28px !important;
+		}
+
+		.nozom-menu-clock {
+			min-width: 68px !important;
+			line-height: 1.08 !important;
+
+			strong {
+				font-size: 13px !important;
+			}
+
+			span {
+				font-size: 9.5px !important;
+			}
+		}
+	}
+}
+
+@media screen and (max-width: 620px) {
+	.page-container[data-page-route="point-of-sale"] {
+		.page-head .standard-actions,
+		.page-head .custom-actions {
+			/* Override Stage 3 width:100% — keep compact; wrap as a unit with menu+clock */
+			width: auto !important;
+			justify-content: flex-start;
+			flex: 1 1 auto !important;
+		}
+
+		.page-head .nozom-pos-topbar,
+		.nozom-pos-topbar {
+			padding: 0.08rem 0.3rem !important;
+		}
+
+		.page-head .nozom-pos-topbar__brand,
+		.nozom-pos-topbar__brand {
+			font-size: 0.8rem !important;
+		}
 	}
 }

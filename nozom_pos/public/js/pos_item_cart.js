@@ -2521,6 +2521,7 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 		this.render_unified_invoice_summary(frm);
 		this.render_invoice_discount_total(frm);
 		this.refresh_invoice_discount_button?.();
+		this.events.on_cart_totals_updated?.(frm);
 	}
 
 

@@ -890,6 +890,187 @@ erpnext.PointOfSale.Controller = class {
 		this.init_payments();
 		this.init_recent_order_list();
 		this.init_order_summary();
+		this.init_cashier_tabs();
+	}
+
+	/**
+	 * Stage 3 — narrow-screen Items/Cart tabs (visibility only; wide layout unchanged).
+	 * Breakpoint aligns with Stage 1 stack: ≤900px or tablet portrait ≤1024px.
+	 */
+	init_cashier_tabs() {
+		if (this._cashier_tabs_bound) {
+			this.sync_cashier_tabs();
+			return;
+		}
+		this._cashier_tabs_bound = true;
+		this._cashier_tab = "items";
+		this._main_components_active = true;
+
+		const $app = this.$components_wrapper;
+		if (!$app?.length) return;
+
+		if (!$app.children(".nozom-cashier-tabs").length) {
+			$app.prepend(`
+				<nav class="nozom-cashier-tabs" role="tablist" aria-label="${__("Cashier view")}">
+					<button type="button" class="nozom-cashier-tab is-active" role="tab"
+						data-nozom-tab="items" aria-selected="true" id="nozom-tab-items">
+						<span class="nozom-cashier-tab-label">${__("Items")}</span>
+					</button>
+					<button type="button" class="nozom-cashier-tab" role="tab"
+						data-nozom-tab="cart" aria-selected="false" id="nozom-tab-cart">
+						<span class="nozom-cashier-tab-label">${__("Cart")}</span>
+						<span class="nozom-cashier-tab-count" aria-hidden="true">0</span>
+						<span class="nozom-cashier-tab-total" aria-hidden="true"></span>
+					</button>
+				</nav>
+			`);
+		}
+
+		this.$cashier_tabs = $app.children(".nozom-cashier-tabs");
+		this.$cashier_tabs
+			.off("click.nozom_cashier_tabs")
+			.on("click.nozom_cashier_tabs", ".nozom-cashier-tab", (e) => {
+				e.preventDefault();
+				const tab = $(e.currentTarget).attr("data-nozom-tab");
+				if (tab) this.set_cashier_tab(tab);
+			});
+
+		const mql = window.matchMedia(
+			"(max-width: 900px), (max-width: 1024px) and (orientation: portrait)"
+		);
+		this._cashier_tabs_mql = mql;
+		const on_change = () => this.sync_cashier_tabs();
+		if (typeof mql.addEventListener === "function") {
+			mql.addEventListener("change", on_change);
+		} else if (typeof mql.addListener === "function") {
+			mql.addListener(on_change);
+		}
+		$(window)
+			.off("resize.nozom_cashier_tabs orientationchange.nozom_cashier_tabs")
+			.on("resize.nozom_cashier_tabs orientationchange.nozom_cashier_tabs", () => {
+				clearTimeout(this._cashier_tabs_resize_timer);
+				this._cashier_tabs_resize_timer = setTimeout(() => this.sync_cashier_tabs(), 80);
+			});
+
+		this.sync_cashier_tabs();
+		this.refresh_cashier_tab_summary();
+	}
+
+	cashier_tabs_narrow() {
+		return Boolean(this._cashier_tabs_mql?.matches);
+	}
+
+	cashier_tabs_overlay_open() {
+		const shown = ($el) => {
+			if (!$el?.length) return false;
+			const el = $el[0];
+			if (!el || !el.isConnected) return false;
+			// Inline display:none from toggle_component — ignore Stage 3 CSS pane hiding.
+			const inline = (el.style && el.style.display) || "";
+			if (inline === "none") return false;
+			if (inline === "flex" || inline === "block") return true;
+			return $el.is(":visible");
+		};
+		return (
+			shown(this.item_details?.$component) ||
+			shown(this.payment?.$component) ||
+			shown(this.recent_order_list?.$component) ||
+			shown(this.order_summary?.$component)
+		);
+	}
+
+	sync_cashier_tabs() {
+		const $app = this.$components_wrapper;
+		if (!$app?.length) return;
+
+		const narrow = this.cashier_tabs_narrow();
+		const main = this._main_components_active !== false;
+		const overlay = this.cashier_tabs_overlay_open();
+		const enabled = narrow && main && !overlay;
+
+		$app.toggleClass("nozom-cashier-tabs-enabled", enabled);
+		$app.toggleClass("nozom-cashier-tabs-suppressed", narrow && (!main || overlay));
+
+		if (!enabled) {
+			$app.removeClass("nozom-tab-items nozom-tab-cart");
+			this.$cashier_tabs?.attr("hidden", true).attr("aria-hidden", "true");
+			return;
+		}
+
+		this.$cashier_tabs?.removeAttr("hidden").attr("aria-hidden", "false");
+		this.set_cashier_tab(this._cashier_tab || "items", { silent: true });
+		this.refresh_cashier_tab_labels();
+		this.refresh_cashier_tab_summary();
+	}
+
+	set_cashier_tab(tab, { silent = false } = {}) {
+		const next = tab === "cart" ? "cart" : "items";
+		this._cashier_tab = next;
+		const $app = this.$components_wrapper;
+		if (!$app?.length) return;
+
+		if ($app.hasClass("nozom-cashier-tabs-enabled")) {
+			$app.toggleClass("nozom-tab-items", next === "items");
+			$app.toggleClass("nozom-tab-cart", next === "cart");
+		}
+
+		const $tabs = this.$cashier_tabs;
+		if ($tabs?.length) {
+			$tabs.find(".nozom-cashier-tab").each((_, el) => {
+				const $btn = $(el);
+				const active = $btn.attr("data-nozom-tab") === next;
+				$btn.toggleClass("is-active", active).attr("aria-selected", active ? "true" : "false");
+			});
+		}
+
+		if (!silent && next === "cart") {
+			// Keep search/barcode focus behavior intact when returning to Items later.
+			this.item_selector?.search_field?.$input?.blur?.();
+		}
+	}
+
+	refresh_cashier_tab_labels() {
+		const T = nozom_pos.t || __;
+		const $tabs = this.$cashier_tabs;
+		if (!$tabs?.length) return;
+		$tabs.attr("aria-label", T("Cashier view"));
+		$tabs.find('[data-nozom-tab="items"] .nozom-cashier-tab-label').text(T("Items"));
+		$tabs.find('[data-nozom-tab="cart"] .nozom-cashier-tab-label').text(T("Cart"));
+	}
+
+	refresh_cashier_tab_summary(frm) {
+		const $tabs = this.$cashier_tabs;
+		if (!$tabs?.length) return;
+
+		frm = frm || this.frm;
+		const doc = frm?.doc || {};
+		const items = doc.items || [];
+		let qty = 0;
+		for (const row of items) {
+			qty += flt(row.qty);
+		}
+		const qty_label = Number.isInteger(qty) ? String(qty) : String(flt(qty, 2));
+		const total = erpnext.PointOfSale?.get_invoice_total
+			? erpnext.PointOfSale.get_invoice_total(doc)
+			: flt(doc.grand_total || doc.rounded_total || 0);
+		const currency = doc.currency || "";
+		const total_label =
+			qty > 0 || flt(total)
+				? format_currency(total, currency)
+				: format_currency(0, currency);
+
+		const $count = $tabs.find(".nozom-cashier-tab-count");
+		const $total = $tabs.find(".nozom-cashier-tab-total");
+		$count.text(qty_label).attr("aria-hidden", qty ? "false" : "true");
+		$total.text(total_label).attr("aria-hidden", "false");
+
+		const T = nozom_pos.t || __;
+		$tabs
+			.find('[data-nozom-tab="cart"]')
+			.attr(
+				"aria-label",
+				T("Cart") + `: ${qty_label}, ${total_label}`
+			);
 	}
 
 	prepare_menu() {
@@ -1603,6 +1784,8 @@ erpnext.PointOfSale.Controller = class {
 						this.open_recent_invoice(doctype, name);
 					}
 				},
+
+				on_cart_totals_updated: (frm) => this.refresh_cashier_tab_summary(frm),
 			},
 		});
 	}
@@ -1617,6 +1800,11 @@ erpnext.PointOfSale.Controller = class {
 				toggle_item_selector: (minimize) => {
 					this.item_selector.toggle_component(!minimize);
 					this.cart.toggle_numpad(minimize);
+					// Item details needs the cart pane; suppress Items/Cart tabs while open.
+					if (minimize) {
+						this.set_cashier_tab("cart", { silent: true });
+					}
+					this.sync_cashier_tabs();
 				},
 
 				form_updated: (item, field, value) => {
@@ -1694,6 +1882,7 @@ erpnext.PointOfSale.Controller = class {
 					} else {
 						this.item_selector.toggle_component(true);
 					}
+					this.sync_cashier_tabs();
 				},
 
 				submit_invoice: () => this.submit_invoice_with_offline_support(),
@@ -2882,6 +3071,7 @@ erpnext.PointOfSale.Controller = class {
 	}
 
 	toggle_components(show) {
+		this._main_components_active = !!show;
 		this.cart.toggle_component(show);
 		this.cart.toggle_numpad(!show);
 		this.cart.toggle_checkout_btn(show);
@@ -2890,6 +3080,7 @@ erpnext.PointOfSale.Controller = class {
 
 		// do not show item details or payment if recent order is toggled off
 		!show ? this.item_details.toggle_component(false) || this.payment.toggle_component(false) : "";
+		this.sync_cashier_tabs();
 	}
 
 	toggle_submitted_invoice_summary(show) {
