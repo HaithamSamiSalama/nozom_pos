@@ -19,7 +19,7 @@ erpnext.PointOfSale.ItemDetails = class {
 	}
 
 	prepare_dom() {
-		this.wrapper.append(`<section class="item-details-container"></section>`);
+		this.wrapper.append(`<section class="item-details-container nozom-item-popup" role="dialog" aria-label="${__("Item Details")}"></section>`);
 
 		this.$component = this.wrapper.find(".item-details-container");
 	}
@@ -47,7 +47,13 @@ erpnext.PointOfSale.ItemDetails = class {
 				<div class="item-note-field"></div>
 			</div>
 			<div class="form-container"></div>
-			<div class="serial-batch-container"></div>`
+			<div class="serial-batch-container"></div>
+            <div class="nozom-item-popup-footer">
+                <button type="button"
+                    class="btn btn-primary nozom-item-popup-done">
+                    ${__("Done")}
+                </button>
+            </div>`
 		);
 
 		this.$item_name = this.$component.find(".item-name");
@@ -630,7 +636,7 @@ erpnext.PointOfSale.ItemDetails = class {
 		this.bind_auto_serial_fetch_event();
 		this.bind_fields_to_numpad_fields();
 
-		this.$component.on("click", ".close-btn", () => {
+		this.$component.on("click", ".close-btn, .nozom-item-popup-done", () => {
 			this.events.close_item_details();
 		});
 	}

@@ -10451,3 +10451,263 @@ body.nozom-pos-page-active .point-of-sale-app {
 		}
 	}
 }
+
+/* NOZOM_POS_ITEM_POPUP_STAGE3 */
+
+.point-of-sale-app > .item-details-container.nozom-item-popup {
+    position: fixed !important;
+    inset: 50% auto auto 50% !important;
+    transform: translate(-50%, -50%) !important;
+
+    width: min(760px, calc(100vw - 28px)) !important;
+    height: auto !important;
+
+    max-height: calc(100vh - 28px) !important;
+    max-height: calc(100dvh - 28px) !important;
+
+    min-height: 0 !important;
+    min-width: 0 !important;
+
+    z-index: 1035 !important;
+
+    flex-direction: column !important;
+    gap: 8px !important;
+
+    margin: 0 !important;
+    padding: 14px !important;
+
+    border: 1px solid var(--border-color, #dce3ed) !important;
+    border-radius: 16px !important;
+
+    background: var(--fg-color, #fff) !important;
+    color: var(--text-color, #172b4d) !important;
+
+    box-shadow:
+        0 0 0 200vmax rgba(15, 23, 42, .40),
+        0 24px 70px rgba(15, 23, 42, .24) !important;
+
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+
+    > .item-details-header {
+        flex: 0 0 auto !important;
+        align-items: center !important;
+        margin: 0 !important;
+        padding: 0 0 8px !important;
+        border-bottom: 1px solid var(--border-color);
+
+        > .label {
+            font-size: 17px !important;
+            font-weight: 800 !important;
+            color: var(--text-color) !important;
+        }
+
+        > .close-btn {
+            display: flex !important;
+            align-items: center;
+            justify-content: center;
+            width: 36px;
+            height: 36px;
+            border-radius: 8px;
+            background: var(--control-bg, #f1f5f9);
+            cursor: pointer;
+        }
+    }
+
+    > .item-display {
+        flex: 0 0 auto !important;
+        width: 100% !important;
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: none !important;
+        margin: 0 !important;
+        padding: 10px 12px !important;
+        border-radius: 10px !important;
+        background: var(--control-bg, #f1f5f9) !important;
+
+        > .item-image {
+            display: none !important;
+            width: 0 !important;
+            height: 0 !important;
+            margin: 0 !important;
+        }
+
+        > .item-name-desc-price {
+            display: grid !important;
+            grid-template-columns: minmax(0, 1fr) auto;
+            align-items: center;
+            column-gap: 12px;
+            width: 100% !important;
+            min-height: 0 !important;
+            height: auto !important;
+            margin: 0 !important;
+
+            > .item-name {
+                grid-column: 1;
+                font-size: 17px !important;
+                font-weight: 800 !important;
+                overflow-wrap: anywhere;
+            }
+
+            > .item-desc {
+                grid-column: 1;
+                font-size: 12px !important;
+                margin: 0 !important;
+                max-height: 44px;
+                overflow-y: auto;
+            }
+
+            > .item-price {
+                grid-column: 2;
+                grid-row: 1 / span 2;
+                font-size: 21px !important;
+                font-weight: 800 !important;
+                white-space: nowrap;
+                color: var(--text-color) !important;
+            }
+        }
+    }
+
+    > .discount-section {
+        flex: 0 0 auto !important;
+        margin: 0 !important;
+
+        &:empty {
+            display: none !important;
+        }
+    }
+
+    > .item-note-wrapper {
+        flex: 0 0 auto !important;
+        margin: 0 !important;
+        padding: 0 !important;
+
+        input {
+            min-height: 36px !important;
+        }
+    }
+
+    > .form-container {
+        display: grid !important;
+        grid-template-columns:
+            repeat(2, minmax(0, 1fr)) !important;
+
+        grid-auto-rows: max-content !important;
+        align-content: start !important;
+
+        gap: 7px 12px !important;
+        flex: 1 1 auto !important;
+
+        min-height: 90px !important;
+        height: auto !important;
+        max-height: none !important;
+
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+
+        padding: 2px !important;
+        margin: 0 !important;
+
+        .frappe-control {
+            min-width: 0 !important;
+            margin: 0 !important;
+        }
+
+        .form-group {
+            margin-bottom: 0 !important;
+        }
+
+        .control-label {
+            font-size: 12px !important;
+            font-weight: 600 !important;
+            margin-bottom: 3px !important;
+        }
+
+        .form-control {
+            min-height: 34px !important;
+            border-radius: 7px !important;
+            font-size: 13px !important;
+        }
+
+        .item-discount-control {
+            min-width: 0 !important;
+            gap: 4px !important;
+        }
+    }
+
+    > .serial-batch-container {
+        flex: 0 0 auto !important;
+        max-height: 140px;
+        overflow-y: auto;
+
+        &:empty {
+            display: none !important;
+        }
+    }
+
+    > .nozom-item-popup-footer {
+        position: sticky;
+        bottom: -14px;
+
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        justify-content: flex-end;
+
+        background: var(--fg-color, #fff);
+
+        padding: 9px 0 4px;
+        border-top: 1px solid var(--border-color);
+
+        > .nozom-item-popup-done {
+            min-width: 150px;
+            min-height: 42px;
+            border-radius: 9px;
+            font-size: 14px;
+            font-weight: 700;
+        }
+    }
+}
+
+.point-of-sale-app:has(
+    > .nozom-item-popup[style*="display: flex"]
+) > :not(.nozom-item-popup) {
+    pointer-events: none;
+}
+
+@media (max-height: 650px) {
+    .point-of-sale-app > .nozom-item-popup {
+        gap: 5px !important;
+        padding: 10px !important;
+        max-height: calc(100dvh - 16px) !important;
+
+        > .item-display {
+            padding: 7px 10px !important;
+        }
+
+        > .form-container {
+            gap: 4px 8px !important;
+        }
+
+        > .nozom-item-popup-footer {
+            bottom: -10px;
+            padding-top: 6px;
+        }
+    }
+}
+
+@media (max-width: 480px) {
+    .point-of-sale-app > .nozom-item-popup {
+        width: calc(100vw - 16px) !important;
+
+        > .form-container {
+            grid-template-columns: minmax(0, 1fr) !important;
+        }
+
+        > .nozom-item-popup-footer {
+            > .nozom-item-popup-done {
+                width: 100%;
+            }
+        }
+    }
+}
