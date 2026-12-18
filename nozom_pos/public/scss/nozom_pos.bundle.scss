@@ -11163,3 +11163,124 @@ html body .point-of-sale-app >
         max-height: calc(100dvh - 16px) !important;
     }
 }
+
+/* NOZOM_POS_INTEGRATED_ITEM_STAGE3I */
+
+html body .point-of-sale-app >
+.item-details-container.nozom-item-popup {
+    position: relative !important;
+    inset: auto !important;
+    transform: none !important;
+    translate: none !important;
+
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+
+    margin: 0 !important;
+    padding: 14px !important;
+    gap: 8px !important;
+
+    align-self: stretch !important;
+    box-sizing: border-box !important;
+
+    z-index: auto !important;
+    box-shadow: none !important;
+    pointer-events: auto !important;
+
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+
+    border: 1px solid var(--border-color) !important;
+    border-radius: 12px !important;
+    background: var(--fg-color) !important;
+}
+
+/* Restore interaction with invoice and keypad. */
+
+html body .point-of-sale-app:has(
+    > .nozom-item-popup[style*="display: flex"]
+) > :not(.nozom-item-popup) {
+    pointer-events: auto !important;
+    filter: none !important;
+    opacity: 1 !important;
+}
+
+/* Remove modal backdrop. */
+
+html body .point-of-sale-app >
+.item-details-container.nozom-item-popup::before,
+html body .point-of-sale-app >
+.item-details-container.nozom-item-popup::after {
+    box-shadow: none !important;
+    background: none !important;
+    pointer-events: none !important;
+}
+
+/* Keep compact item details. */
+
+html body .point-of-sale-app >
+.item-details-container.nozom-item-popup .item-image {
+    display: none !important;
+}
+
+html body .point-of-sale-app >
+.item-details-container.nozom-item-popup .item-details-header {
+    position: relative !important;
+    inset: auto !important;
+    flex-shrink: 0 !important;
+    z-index: auto !important;
+}
+
+html body .point-of-sale-app >
+.item-details-container.nozom-item-popup .form-container {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px 12px !important;
+}
+
+html body .point-of-sale-app >
+.item-details-container.nozom-item-popup .form-container > * {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    margin-bottom: 0 !important;
+}
+
+html body .point-of-sale-app >
+.item-details-container.nozom-item-popup .form-control {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+}
+
+@media (max-height: 750px) {
+    html body .point-of-sale-app >
+    .item-details-container.nozom-item-popup {
+        padding: 10px !important;
+        gap: 5px !important;
+    }
+
+    html body .point-of-sale-app >
+    .item-details-container.nozom-item-popup .form-container {
+        gap: 5px 8px !important;
+    }
+}
+
+@media (max-width: 600px) {
+    html body .point-of-sale-app >
+    .item-details-container.nozom-item-popup {
+        padding: 8px !important;
+    }
+
+    html body .point-of-sale-app >
+    .item-details-container.nozom-item-popup .form-container {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+}
