@@ -11053,3 +11053,113 @@ body.nozom-pos-page-active .point-of-sale-app {
             repeat(2, minmax(0, 1fr)) !important;
     }
 }
+
+/* NOZOM_POS_ITEM_POPUP_RTL_STAGE3D */
+
+html body .nozom-item-popup {
+    position: fixed !important;
+
+    inset: 0 !important;
+    margin: auto !important;
+
+    transform: none !important;
+    translate: none !important;
+
+    width: min(760px, calc(100vw - 32px)) !important;
+    min-width: 0 !important;
+    max-width: calc(100vw - 32px) !important;
+
+    height: fit-content !important;
+    min-height: 0 !important;
+    max-height: calc(100vh - 32px) !important;
+    max-height: calc(100dvh - 32px) !important;
+
+    box-sizing: border-box !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+    overscroll-behavior: contain;
+}
+
+html[dir="rtl"] body .nozom-item-popup,
+html[dir="ltr"] body .nozom-item-popup,
+body[dir="rtl"] .nozom-item-popup,
+body[dir="ltr"] .nozom-item-popup {
+    inset: 0 !important;
+    margin: auto !important;
+    transform: none !important;
+    translate: none !important;
+}
+
+html body .nozom-item-popup > * {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+}
+
+html body .nozom-item-popup .item-details-header {
+    position: sticky !important;
+    top: 0 !important;
+    flex-shrink: 0 !important;
+    z-index: 5;
+    background: var(--card-bg, var(--fg-color, #fff));
+}
+
+html body .nozom-item-popup .form-container {
+    min-width: 0 !important;
+    max-width: 100% !important;
+}
+
+html body .nozom-item-popup .form-control {
+    max-width: 100% !important;
+}
+
+html body .nozom-item-popup .item-image {
+    display: none !important;
+}
+
+@media (max-width: 600px) {
+    html body .nozom-item-popup {
+        width: calc(100vw - 16px) !important;
+        max-width: calc(100vw - 16px) !important;
+        max-height: calc(100dvh - 16px) !important;
+        padding: 12px !important;
+    }
+}
+
+@media (max-height: 650px) {
+    html body .nozom-item-popup {
+        padding: 12px !important;
+        max-height: calc(100dvh - 16px) !important;
+    }
+}
+
+/* NOZOM_POS_POPUP_STAGE3H */
+
+html body .point-of-sale-app >
+.item-details-container.nozom-item-popup {
+    position: fixed !important;
+    inset: 0 !important;
+    margin: auto !important;
+    transform: none !important;
+    translate: none !important;
+
+    width: min(760px, calc(100vw - 28px)) !important;
+    min-width: 0 !important;
+    max-width: calc(100vw - 28px) !important;
+
+    height: fit-content !important;
+    min-height: 0 !important;
+    max-height: calc(100dvh - 28px) !important;
+
+    box-sizing: border-box !important;
+    overflow: hidden auto !important;
+}
+
+@media (max-width: 600px) {
+    html body .point-of-sale-app >
+    .item-details-container.nozom-item-popup {
+        width: calc(100vw - 16px) !important;
+        max-width: calc(100vw - 16px) !important;
+        max-height: calc(100dvh - 16px) !important;
+    }
+}
