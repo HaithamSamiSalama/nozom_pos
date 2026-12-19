@@ -225,7 +225,7 @@ erpnext.PointOfSale.ItemDetails = class {
 			});
 			pending_controls.push(
 				Promise.resolve(
-					this[`${fieldname}_control`].set_value(item[fieldname])
+					this[`${fieldname}_control`].set_value(fieldname === "rate" ? item.price_list_rate : item[fieldname])
 				)
 			);
 		});
@@ -303,6 +303,7 @@ erpnext.PointOfSale.ItemDetails = class {
 			const cart = cur_pos?.cart;
 			if (cart) {
 				cart.numpad_value = "";
+				cart.prev_action = "discount_percentage";
 			}
 			me.$form_container.find(".item-discount-control .discount-type-btn").removeClass("active");
 			$(this).addClass("active");
@@ -327,7 +328,12 @@ erpnext.PointOfSale.ItemDetails = class {
 				options: is_amount ? this.currency : "",
 				onchange: function () {
 					if (me._nozom_rendering_form) return;
-				me.apply_item_discount(flt(this.value));
+					const value = flt(this.value);
+					me._nozom_manual_discount_queue = Promise.resolve(
+						me._nozom_manual_discount_queue
+					).catch(console.error).then(() =>
+						me.apply_item_discount(value)
+					);
 				},
 			},
 			parent: this.$form_container.find(".item-discount-value-field"),
@@ -427,8 +433,8 @@ erpnext.PointOfSale.ItemDetails = class {
 				const control = this[`${field}_control`];
 
 				if (control &&
-					flt(control.get_value()) !== flt(item[field])) {
-					await control.set_value(item[field]);
+					flt(control.get_value()) !== flt(field === "rate" ? item.price_list_rate : item[field])) {
+					await control.set_value(field === "rate" ? item.price_list_rate : item[field]);
 				}
 			}
 
@@ -522,6 +528,11 @@ erpnext.PointOfSale.ItemDetails = class {
 		if (field_meta) {
 			const meta = { ...field_meta };
 
+			if (fieldname === "rate") {
+				const is_ar = /^ar/i.test(nozom_pos.i18n?.get?.() || "") ||
+					document.documentElement.dir === "rtl";
+				meta.label = is_ar ? "السعر الأساسي" : "Base Price";
+			}
 			if (fieldname === "qty") {
 				const is_ar =
 					/^ar/i.test(nozom_pos.i18n?.get?.() || "") ||
@@ -570,17 +581,11 @@ erpnext.PointOfSale.ItemDetails = class {
 	bind_custom_control_change_event() {
 		const me = this;
 		if (this.rate_control) {
+			// Stage 3S: rate input represents base price, not discounted rate.
+			// Apply handles the update in a deterministic sequence.
 			this.rate_control.df.onchange = function () {
 				if (me._nozom_rendering_form) return;
-			if (this.value !== "" && this.value != null &&
-				Number.isFinite(Number(this.value))) {
-					me.events.form_updated(me.current_item, "rate", this.value).then(() => {
-						const item_row = frappe.get_doc(me.doctype, me.name);
-						const doc = me.events.get_frm().doc;
-						me.$item_price.html(format_currency(item_row.rate, doc.currency));
-						me.render_discount_dom(item_row);
-					});
-				}
+				me._nozom_requested_base_rate = this.value;
 			};
 			this.rate_control.df.read_only = !this.allow_rate_change;
 			this.rate_control.refresh();

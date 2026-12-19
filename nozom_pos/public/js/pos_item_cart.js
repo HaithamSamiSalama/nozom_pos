@@ -116,7 +116,7 @@ erpnext.PointOfSale.ItemCart = class {
         });
 
         $root.find(".nozom-item-edit-done").text(
-            nozom_is_ar ? "تم" : "Done"
+            nozom_is_ar ? "تنفيذ" : "Apply"
         );
 
 		$root.find(".price-header").text(T("Rate"));
@@ -389,7 +389,7 @@ erpnext.PointOfSale.ItemCart = class {
 		const $done = $("<button>", {
 			type: "button",
 			class: "nozom-item-edit-done",
-			text: is_ar ? "تم" : "Done"
+			text: is_ar ? "تنفيذ" : "Apply"
 		});
 
 		this.$numpad_section.append($done);
@@ -403,16 +403,160 @@ erpnext.PointOfSale.ItemCart = class {
 			const details = cur_pos?.item_details;
 			if (!details?.$component?.is(":visible")) return;
 
+			const item = details.current_item;
+			if (!item?.doctype || !item?.name) return;
+
 			$done.prop("disabled", true);
 
 			try {
 				document.activeElement?.blur();
+				await Promise.resolve(details._nozom_keypad_discount_queue);
 
 				await Promise.resolve(
-					details._nozom_keypad_discount_queue
+					details._nozom_manual_discount_queue
 				);
 
+				const discount_control =
+					details.item_discount_value_control;
+				const discount_mode =
+					details.item_discount_type === "amount"
+						? "amount" : "percentage";
+				const discount_raw = discount_control?.get_value();
+				const discount_value = Number(discount_raw);
+				const current_row = frappe.model.get_doc(
+					item.doctype, item.name
+				);
+
+				if (details.allow_discount_change &&
+					discount_control &&
+					(discount_raw === "" || discount_raw == null ||
+						!Number.isFinite(discount_value))) {
+					throw new Error(
+						"Invalid discount / قيمة الخصم غير صحيحة"
+					);
+				}
+
+				const has_discount = Boolean(
+					details.allow_discount_change &&
+					discount_control &&
+					(discount_value > 0 ||
+						Number(current_row?.discount_percentage) > 0 ||
+						Number(current_row?.discount_amount) > 0)
+				);
+
+				const fields = ["qty"];
+				const requested = {};
+
+				for (const field of fields) {
+					const control = details[`${field}_control`];
+					if (!control || control.df?.read_only) continue;
+
+					const raw = control.get_value();
+					if (raw === "" || raw == null ||
+						!Number.isFinite(Number(raw))) {
+						throw new Error(
+							field === "qty"
+								? "Invalid quantity / كمية غير صحيحة"
+								: "Invalid rate / سعر غير صحيح"
+						);
+					}
+					requested[field] = Number(raw);
+				}
+
+				for (const [field, value] of Object.entries(requested)) {
+					if (details.current_item?.name !== item.name) {
+						throw new Error("Item changed during update");
+					}
+
+					const before = frappe.model.get_doc(item.doctype, item.name);
+					if (!before) throw new Error("Cart item not found");
+
+					if (Math.abs(Number(before[field]) - value) > 0.000001) {
+						await details.events.form_updated(item, field, value);
+					}
+
+					const after = frappe.model.get_doc(item.doctype, item.name);
+					if (!after ||
+						Math.abs(Number(after[field]) - value) > 0.000001) {
+						throw new Error(
+							field === "qty"
+								? "Quantity was not applied / لم يتم تعديل الكمية"
+								: "Rate was not applied / لم يتم تعديل السعر"
+						);
+					}
+				}
+
+				// Base-price change is independent of the effective ERPNext rate.
+				// Preserve the discount and reapply it after changing the base.
+				if (details.allow_rate_change && details.rate_control &&
+					!details.rate_control.df?.read_only) {
+					const raw_base = details.rate_control.get_value();
+					const base = Number(raw_base);
+					if (raw_base === "" || raw_base == null ||
+						!Number.isFinite(base) || base < 0) {
+						throw new Error("Invalid base price / السعر الأساسي غير صحيح");
+					}
+					const before_base = frappe.model.get_doc(item.doctype, item.name);
+					if (!before_base) throw new Error("Cart item not found");
+					if (Math.abs(Number(before_base.price_list_rate) - base) > 0.000001) {
+						await details.events.form_updated(item, "price_list_rate", base);
+						const after_base = frappe.model.get_doc(item.doctype, item.name);
+						if (!after_base || Math.abs(Number(after_base.price_list_rate) - base) > 0.000001) {
+							throw new Error("Base price not applied / لم يتم تعديل السعر الأساسي");
+						}
+						// Recalculate the effective rate through the normal POS model events.
+						await details.apply_item_discount(discount_value || 0);
+					}
+				}
+
+				if (has_discount) {
+					const discount_field = discount_mode === "amount"
+						? "discount_amount"
+						: "discount_percentage";
+
+					if (discount_value < 0 ||
+						(discount_mode === "percentage" &&
+							discount_value > 100)) {
+						throw new Error(
+							"Invalid discount / قيمة الخصم غير صحيحة"
+						);
+					}
+
+					const row_before_discount = frappe.model.get_doc(
+						item.doctype, item.name
+					);
+					if (!row_before_discount) {
+						throw new Error("Cart item not found");
+					}
+
+					if (Math.abs(
+						Number(row_before_discount[discount_field]) -
+						discount_value
+					) > 0.000001) {
+						await details.apply_item_discount(discount_value);
+					}
+
+					const row_after_discount = frappe.model.get_doc(
+						item.doctype, item.name
+					);
+					if (!row_after_discount ||
+						Math.abs(
+							Number(row_after_discount[discount_field]) -
+							discount_value
+						) > 0.000001) {
+						throw new Error(
+							"Item discount was not applied / لم يتم تطبيق الخصم"
+						);
+					}
+				}
+
 				await details.events.close_item_details();
+			} catch (error) {
+				console.error("NOZOM POS Apply:", error);
+				frappe.show_alert({
+					message: error.message || "Could not apply item changes",
+					indicator: "red"
+				});
 			} finally {
 				$done.prop("disabled", false);
 			}
