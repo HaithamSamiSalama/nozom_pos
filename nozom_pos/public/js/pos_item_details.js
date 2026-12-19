@@ -56,6 +56,20 @@ erpnext.PointOfSale.ItemDetails = class {
             </div>`
 		);
 
+		// NOZOM_EDITOR_DIRECTION_STAGE3X
+		const editor_lang =
+			nozom_pos.i18n?.get?.() ||
+			frappe.boot?.lang ||
+			document.documentElement.lang ||
+			"en";
+
+		const editor_rtl = /^ar/i.test(editor_lang);
+
+		this.$component
+			.attr("dir", editor_rtl ? "rtl" : "ltr")
+			.toggleClass("nozom-editor-rtl", editor_rtl)
+			.toggleClass("nozom-editor-ltr", !editor_rtl);
+
 		this.$item_name = this.$component.find(".item-name");
 		this.$item_description = this.$component.find(".item-desc");
 		this.$item_price = this.$component.find(".item-price");
@@ -161,10 +175,17 @@ erpnext.PointOfSale.ItemDetails = class {
 	}
 
 	render_discount_dom(item) {
+		// NOZOM_DISCOUNT_LABEL_STAGE3S
+		const is_ar =
+			/^ar/i.test(nozom_pos.i18n?.get?.() || "") ||
+			document.documentElement.dir === "rtl";
+		const off_label = is_ar ? "خصم" : "off";
 		if (flt(item.discount_amount) || flt(item.discount_percentage)) {
-			const discount_label = flt(item.discount_percentage)
-				? `${flt(item.discount_percentage)}% off`
-				: `${format_currency(item.discount_amount, this.currency)} off`;
+			const discount_label =
+				this.item_discount_type !== "amount" &&
+				flt(item.discount_percentage)
+				? `${flt(item.discount_percentage)}% ${off_label}`
+				: `${format_currency(item.discount_amount, this.currency)} ${off_label}`;
 			this.$dicount_section.html(
 				`<div class="item-rate">${format_currency(item.price_list_rate, this.currency)}</div>
 				<div class="item-discount">${discount_label}</div>`
@@ -172,6 +193,7 @@ erpnext.PointOfSale.ItemDetails = class {
 			this.$item_price.html(format_currency(item.rate, this.currency));
 		} else {
 			this.$dicount_section.html(``);
+			this.$item_price.html(format_currency(item.rate, this.currency));
 		}
 	}
 
@@ -275,7 +297,13 @@ erpnext.PointOfSale.ItemDetails = class {
 			.addClass("active");
 
 		this.$form_container.find(".item-discount-control .discount-type-btn").on("click", function () {
+			if (!me.allow_discount_change) return;
 			me.item_discount_type = $(this).attr("data-discount-type");
+
+			const cart = cur_pos?.cart;
+			if (cart) {
+				cart.numpad_value = "";
+			}
 			me.$form_container.find(".item-discount-control .discount-type-btn").removeClass("active");
 			$(this).addClass("active");
 			me.refresh_item_discount_value_field(frappe.get_doc(me.doctype, me.name) || item);
@@ -308,15 +336,24 @@ erpnext.PointOfSale.ItemDetails = class {
 
 		this.item_discount_value_control.df.read_only = !this.allow_discount_change;
 		this.item_discount_value_control.refresh();
-		this.item_discount_value_control.set_value(current_value);
+		const previous_rendering = this._nozom_rendering_form;
+		this._nozom_rendering_form = true;
+
+		const pending_value = Promise.resolve(
+			this.item_discount_value_control.set_value(current_value)
+		).finally(() => {
+			this._nozom_rendering_form = previous_rendering;
+		});
 
 		if (!this.allow_discount_change) {
 			this.$form_container.find(".item-discount-control .discount-type-btn").prop("disabled", true);
 		}
+		return pending_value;
 	}
 
 	async apply_item_discount(value) {
-		value = flt(value);
+		if (!this.allow_discount_change) return;
+		value = Math.max(0, flt(value));
 		const item_row = frappe.get_doc(this.doctype, this.name);
 		if (!item_row) return;
 
@@ -342,7 +379,18 @@ erpnext.PointOfSale.ItemDetails = class {
 				});
 				value = 0;
 			}
-			await this.events.form_updated(this.current_item, "discount_amount", value);
+			// NOZOM_DISCOUNT_AMOUNT_STAGE3R
+			await frappe.model.set_value(
+				this.doctype,
+				this.name,
+				"discount_percentage",
+				0
+			);
+			await this.events.form_updated(
+				this.current_item,
+				"discount_amount",
+				value
+			);
 		}
 
 		const updated = frappe.get_doc(this.doctype, this.name);
@@ -353,33 +401,136 @@ erpnext.PointOfSale.ItemDetails = class {
 					? flt(updated.discount_amount)
 					: flt(updated.discount_percentage);
 			if (flt(this.item_discount_value_control.get_value()) !== display_value) {
-				this.item_discount_value_control.set_value(display_value);
+				const previous = this._nozom_rendering_form;
+				this._nozom_rendering_form = true;
+				try {
+					await this.item_discount_value_control.set_value(display_value);
+				} finally {
+					this._nozom_rendering_form = previous;
+				}
 			}
 		}
 	}
 
-	set_discount_from_numpad(value) {
-		this.item_discount_type = "percentage";
-		this.$form_container.find(".item-discount-control .discount-type-btn").removeClass("active");
-		this.$form_container
-			.find('.item-discount-control .discount-type-btn[data-discount-type="percentage"]')
-			.addClass("active");
+	// NOZOM_KEYPAD_SYNC_STAGE3K
 
-		const item = frappe.get_doc(this.doctype, this.name) || this.current_item;
-		this.refresh_item_discount_value_field(item);
+	async sync_item_details_values(item) {
+		if (!item || !this.compare_with_current_item(item)) return;
+		if (!this.$component.is(":visible")) return;
+		if (this._nozom_rendering_form) return;
 
-		if (value !== "" && value != null) {
-			this.item_discount_value_control.set_value(flt(value));
-			this.apply_item_discount(flt(value));
-		} else {
-			this.item_discount_value_control.set_focus();
+		const previous = this._nozom_rendering_form;
+		this._nozom_rendering_form = true;
+
+		try {
+			for (const field of ["qty", "rate", "price_list_rate"]) {
+				const control = this[`${field}_control`];
+
+				if (control &&
+					flt(control.get_value()) !== flt(item[field])) {
+					await control.set_value(item[field]);
+				}
+			}
+
+			const control = this.item_discount_value_control;
+			const value = this.item_discount_type === "amount"
+				? flt(item.discount_amount)
+				: flt(item.discount_percentage);
+
+			if (control && flt(control.get_value()) !== value) {
+				await control.set_value(value);
+			}
+
+			this.$item_price.html(
+				format_currency(item.rate, this.currency)
+			);
+
+			this.render_discount_dom(item);
+
+		} finally {
+			this._nozom_rendering_form = previous;
 		}
 	}
+
+	set_discount_from_numpad(value) {
+		if (!this.allow_discount_change) return;
+
+		const name = this.current_item?.name;
+		if (!name) return;
+
+		const doctype = this.doctype;
+		const discount_type =
+			this.item_discount_type === "amount"
+				? "amount"
+				: "percentage";
+
+		const run = async () => {
+			if (this.current_item?.name !== name) return;
+			if (!this.allow_discount_change) return;
+			if (!this.$component.is(":visible")) return;
+
+			const item = frappe.get_doc(doctype, name);
+			if (!item) return;
+
+			const previous = this._nozom_rendering_form;
+			this._nozom_rendering_form = true;
+
+			try {
+				if (this.item_discount_type !== discount_type
+					|| !this.item_discount_value_control) {
+
+					this.item_discount_type = discount_type;
+
+					this.$form_container
+						.find(".discount-type-btn")
+						.removeClass("active");
+
+					this.$form_container
+						.find(`[data-discount-type="${discount_type}"]`)
+						.addClass("active");
+
+					await this.refresh_item_discount_value_field(item);
+				}
+			} finally {
+				this._nozom_rendering_form = previous;
+			}
+
+			if (value === "" || value == null) {
+				this.item_discount_value_control?.set_focus();
+				return;
+			}
+
+			await this.apply_item_discount(flt(value));
+
+			if (this.current_item?.name !== name) return;
+
+			await this.sync_item_details_values(
+				frappe.get_doc(doctype, name)
+			);
+		};
+
+		this._nozom_keypad_discount_queue = Promise.resolve(
+			this._nozom_keypad_discount_queue
+		).catch(console.error).then(run);
+
+		return this._nozom_keypad_discount_queue;
+	}
+
 
 	get_field_meta(fieldname) {
 		const field_meta = this.item_meta.fields.find((df) => df.fieldname === fieldname);
 		if (field_meta) {
-			return { ...field_meta };
+			const meta = { ...field_meta };
+
+			if (fieldname === "qty") {
+				const is_ar =
+					/^ar/i.test(nozom_pos.i18n?.get?.() || "") ||
+					document.documentElement.dir === "rtl";
+
+				meta.label = is_ar ? "الكمية" : "Quantity";
+			}
+
+			return meta;
 		}
 
 		return {
@@ -705,5 +856,10 @@ erpnext.PointOfSale.ItemDetails = class {
 
 	toggle_component(show) {
 		show ? this.$component.css("display", "flex") : this.$component.css("display", "none");
+
+		this.$component
+			.closest(".point-of-sale-app")
+			.toggleClass("nozom-item-edit-active", Boolean(show));
+
 	}
 };

@@ -11284,3 +11284,1625 @@ html body .point-of-sale-app >
         grid-template-columns: minmax(0, 1fr) !important;
     }
 }
+
+/* NOZOM_ITEM_EDIT_STAGE3M */
+
+/* Hide invoice totals while editing */
+
+html body .point-of-sale-app.nozom-item-edit-active
+.numpad-totals,
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-totals-section,
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-header {
+    display: none !important;
+}
+
+/* Keep only the selected cart item visible */
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-items-section:has(.active-item) .cart-item-wrapper:not(.active-item) {
+    display: none !important;
+}
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-items-section:has(.active-item) > :not(.cart-item-wrapper):not(:has(.active-item)) {
+    display: none !important;
+}
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-items-section {
+    flex: 0 0 auto !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: 110px !important;
+    overflow-y: auto !important;
+}
+
+/* Hide original checkout during item editing */
+
+html body .point-of-sale-app.nozom-item-edit-active
+.checkout-btn {
+    display: none !important;
+}
+
+/* Hide duplicate Done button in item details */
+
+html body .point-of-sale-app.nozom-item-edit-active
+.nozom-item-popup-footer {
+    display: none !important;
+}
+
+/* Dedicated Done button */
+
+html body .point-of-sale-app
+.nozom-item-edit-done {
+    display: none !important;
+}
+
+html body .point-of-sale-app.nozom-item-edit-active
+.nozom-item-edit-done {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+
+    width: 100% !important;
+    min-height: 44px !important;
+    flex-shrink: 0 !important;
+
+    background: #218653 !important;
+    color: #ffffff !important;
+
+    border: 1px solid #176940 !important;
+    border-radius: 8px !important;
+
+    font-size: 16px !important;
+    font-weight: 700 !important;
+    cursor: pointer;
+}
+
+html body .point-of-sale-app.nozom-item-edit-active
+.nozom-item-edit-done:disabled {
+    opacity: .55 !important;
+}
+
+/* Restore cart table header during item editing. */
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-container .cart-header {
+    display: grid !important;
+    visibility: visible !important;
+    opacity: 1 !important;
+    flex-shrink: 0 !important;
+}
+
+/* NOZOM_KEYPAD_UNIFIED_STAGE3P */
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn) {
+    min-height: 48px !important;
+        height: 48px !important;
+
+        border: 1px solid var(--border-color) !important;
+        border-radius: 9px !important;
+
+        background: var(--fg-color, #fff) !important;
+        color: var(--text-color) !important;
+
+        font-size: 1.2rem !important;
+        font-weight: 800 !important;
+
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+
+        padding: 0 !important;
+
+        cursor: pointer;
+        user-select: none;
+        touch-action: manipulation;
+
+    box-sizing: border-box !important;
+    outline: none !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    -webkit-text-fill-color: currentColor !important;
+    line-height: 1.2 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn) * {
+    color: inherit !important;
+    -webkit-text-fill-color: currentColor !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn) svg {
+    color: inherit !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn):active {
+    transform: scale(0.97);
+    background: var(--gray-100, #f1f3f5) !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn).highlighted-numpad-btn {
+    background: var(--blue-50, #e3f2fd) !important;
+    border-color: var(--blue-600, #1565c0) !important;
+    color: var(--blue-700, #1565c0) !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn):is(
+    [data-button-value="qty"],
+    [data-button-value="discount_percentage"],
+    [data-button-value="rate"],
+    [data-button-value="remove"],
+    [data-button-value="delete"]
+) {
+    font-size: 0.9rem !important;
+    white-space: normal !important;
+    padding: 4px !important;
+    text-align: center !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn)[data-button-value="delete"] {
+    background: var(--gray-100, #eceff1) !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn):is(
+    .disabled,
+    [disabled],
+    [aria-disabled="true"]
+) {
+    opacity: .45 !important;
+}
+
+@media (pointer: coarse) {
+    html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn) {
+        min-height: 54px !important;
+        height: 54px !important;
+        font-size: 1.3rem !important;
+    }
+
+    html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn):is(
+        [data-button-value="qty"],
+        [data-button-value="discount_percentage"],
+        [data-button-value="rate"],
+        [data-button-value="remove"],
+        [data-button-value="delete"]
+    ) {
+        font-size: 0.9rem !important;
+    }
+}
+
+@media (max-height: 700px) {
+    html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn) {
+        min-height: 34px !important;
+        height: 34px !important;
+    }
+}
+
+@media (max-height: 550px) {
+    html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn) {
+        min-height: 28px !important;
+        height: 28px !important;
+    }
+}
+
+/* NOZOM_ITEM_EDITOR_STAGE3Q_BEGIN */
+
+/* ========================================
+   KEYPAD: SHARED VISUAL DESIGN
+   ======================================== */
+
+html body .point-of-sale-app
+.cart-container .numpad-section.nozom-keypad-v2
+.numpad-btn[data-button-value]:not(.checkout-btn) {
+    border: 1px solid #000 !important;
+    outline: none !important;
+    box-shadow: none !important;
+    background: var(--card-bg, #fff) !important;
+    color: var(--text-color, #111) !important;
+    border-radius: 9px !important;
+    font-weight: 700 !important;
+    text-shadow: none !important;
+    transition:
+        background-color .12s ease,
+        transform .12s ease,
+        filter .12s ease;
+}
+
+html body .point-of-sale-app
+.cart-container .numpad-section.nozom-keypad-v2
+.numpad-btn[data-button-value="qty"] {
+    background: #198754 !important;
+    color: #fff !important;
+}
+
+html body .point-of-sale-app
+.cart-container .numpad-section.nozom-keypad-v2
+.numpad-btn:is(
+    [data-button-value="rate"],
+    [data-button-value="discount_percentage"]
+) {
+    background: #2563eb !important;
+    color: #fff !important;
+}
+
+html body .point-of-sale-app
+.cart-container .numpad-section.nozom-keypad-v2
+.numpad-btn[data-button-value="remove"] {
+    background: #dc2626 !important;
+    color: #fff !important;
+}
+
+html body .point-of-sale-app
+.cart-container .numpad-section.nozom-keypad-v2
+.numpad-btn:is(
+    [data-button-value="qty"],
+    [data-button-value="rate"],
+    [data-button-value="discount_percentage"],
+    [data-button-value="remove"]
+) {
+    font-size: 14px !important;
+    font-weight: 700 !important;
+    text-align: center !important;
+    white-space: normal !important;
+    padding: 4px 6px !important;
+}
+
+html body .point-of-sale-app
+.cart-container .numpad-section.nozom-keypad-v2
+.numpad-btn[data-button-value="delete"] {
+    font-size: 23px !important;
+    direction: ltr !important;
+}
+
+html body .point-of-sale-app
+.cart-container .numpad-section.nozom-keypad-v2
+.numpad-btn.highlighted-numpad-btn:not(.checkout-btn) {
+    filter: brightness(.82);
+    box-shadow: inset 0 0 0 2px
+        rgba(255,255,255,.8) !important;
+}
+
+html body .point-of-sale-app
+.cart-container .numpad-section.nozom-keypad-v2
+.numpad-btn[data-button-value]:active {
+    transform: scale(.96);
+}
+
+html body .point-of-sale-app
+.cart-container .numpad-section.nozom-keypad-v2
+.numpad-btn:is(
+    .disabled,
+    [disabled],
+    [aria-disabled="true"]
+) {
+    opacity: .45 !important;
+}
+
+/* ========================================
+   BOTTOM-ALIGNED KEYPAD
+   ======================================== */
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-container {
+    display: flex !important;
+    flex-direction: column !important;
+    min-height: 0 !important;
+}
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-container .cart-items-section {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    overflow-y: auto !important;
+}
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-container .numpad-section {
+    margin-block-start: auto !important;
+    margin-block-end: 0 !important;
+    flex: 0 0 auto !important;
+    padding-block-end: 0 !important;
+}
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-container .nozom-item-edit-done {
+    width: 100% !important;
+    min-height: 44px !important;
+    margin-block-end: 0 !important;
+    border: 1px solid #000 !important;
+    border-radius: 9px !important;
+    background: #198754 !important;
+    color: #fff !important;
+    font-weight: 700 !important;
+}
+
+/* ========================================
+   ITEM DETAILS PANEL
+   ======================================== */
+
+html body .point-of-sale-app .nozom-item-popup {
+    background: var(--card-bg, #fff) !important;
+    color: var(--text-color, #111) !important;
+    border: 1px solid var(--border-color, #ddd) !important;
+    border-radius: 12px !important;
+    padding: 14px !important;
+    box-sizing: border-box !important;
+    gap: 12px !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    overflow-y: auto !important;
+    text-align: start !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+:is(.item-header, .item-details-header) {
+    padding: 4px 0 12px !important;
+    border-bottom: 1px solid
+        var(--border-color, #ddd) !important;
+    gap: 8px !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+:is(.item-name, .item-title) {
+    font-size: 18px !important;
+    font-weight: 700 !important;
+    line-height: 1.45 !important;
+    text-align: start !important;
+    overflow-wrap: anywhere !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.item-price {
+    font-size: 22px !important;
+    font-weight: 800 !important;
+    font-variant-numeric: tabular-nums;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+:is(.form-container, .item-form-container) {
+    display: grid !important;
+    grid-template-columns:
+        repeat(2, minmax(0, 1fr)) !important;
+    column-gap: 12px !important;
+    row-gap: 10px !important;
+    align-items: start !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.frappe-control {
+    min-width: 0 !important;
+    margin-bottom: 0 !important;
+    padding: 0 !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.control-label {
+    font-size: 13px !important;
+    font-weight: 600 !important;
+    color: var(--text-color) !important;
+    text-align: start !important;
+    margin-bottom: 6px !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.form-control {
+    min-height: 40px !important;
+    border: 1px solid var(--border-color, #ccc) !important;
+    border-radius: 8px !important;
+    background: var(--control-bg, #f5f6f8) !important;
+    color: var(--text-color, #111) !important;
+    font-size: 14px !important;
+    padding-inline: 10px !important;
+    box-shadow: none !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.form-control:focus {
+    border-color: #2563eb !important;
+    box-shadow: 0 0 0 2px
+        rgba(37,99,235,.12) !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.discount-type-btn {
+    min-height: 36px !important;
+    border-radius: 8px !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.discount-type-btn.active {
+    background: #2563eb !important;
+    border-color: #2563eb !important;
+    color: #fff !important;
+}
+
+/* ========================================
+   RTL / LTR
+   ======================================== */
+
+html[dir="rtl"] body .point-of-sale-app
+.nozom-item-popup {
+    direction: rtl !important;
+    text-align: right !important;
+}
+
+html[dir="ltr"] body .point-of-sale-app
+.nozom-item-popup {
+    direction: ltr !important;
+    text-align: left !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+:is(
+    .qty-control,
+    .rate-control,
+    .price_list_rate-control,
+    .actual_qty-control,
+    .conversion_factor-control,
+    .discount_amount-control,
+    .discount_percentage-control
+) input,
+html body .point-of-sale-app .nozom-item-popup
+input[type="number"] {
+    direction: ltr !important;
+    text-align: start !important;
+    font-variant-numeric: tabular-nums;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+:is(.item-price, .original-price, .discounted-price) {
+    unicode-bidi: isolate;
+}
+
+html body .point-of-sale-app
+.cart-container .cart-header {
+    text-align: start;
+}
+
+/* ========================================
+   DARK MODE
+   ======================================== */
+
+html[data-theme="dark"] body .point-of-sale-app
+.cart-container .numpad-section.nozom-keypad-v2
+.numpad-btn[data-button-value]:not(.checkout-btn) {
+    border-color: #000 !important;
+}
+
+/* ========================================
+   COMPACT SCREENS
+   ======================================== */
+
+@media (max-height: 700px) {
+
+    html body .point-of-sale-app .nozom-item-popup {
+        padding: 9px !important;
+        gap: 7px !important;
+    }
+
+    html body .point-of-sale-app .nozom-item-popup
+    .form-control {
+        min-height: 32px !important;
+        height: 32px !important;
+    }
+
+    html body .point-of-sale-app .nozom-item-popup
+    .control-label {
+        margin-bottom: 3px !important;
+        font-size: 12px !important;
+    }
+
+    html body .point-of-sale-app
+    .cart-container .nozom-item-edit-done {
+        min-height: 36px !important;
+    }
+}
+
+@media (max-width: 480px) {
+
+    html body .point-of-sale-app .nozom-item-popup {
+        padding: 8px !important;
+    }
+
+    html body .point-of-sale-app .nozom-item-popup
+    :is(.form-container, .item-form-container) {
+        column-gap: 6px !important;
+        row-gap: 6px !important;
+    }
+
+    html body .point-of-sale-app
+    .cart-container .numpad-section.nozom-keypad-v2
+    .numpad-btn:is(
+        [data-button-value="qty"],
+        [data-button-value="rate"],
+        [data-button-value="discount_percentage"],
+        [data-button-value="remove"]
+    ) {
+        font-size: 11px !important;
+        padding: 2px !important;
+    }
+}
+
+/* NOZOM_ITEM_EDITOR_STAGE3Q_END */
+
+/* NOZOM_ITEM_EDITOR_STAGE3S_BEGIN */
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn).highlighted-numpad-btn {
+    background: #198754 !important;
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+    border: 1px solid #111 !important;
+    outline: none !important;
+    box-shadow: none !important;
+    font-weight: 700 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn).highlighted-numpad-btn {
+    box-shadow: inset 0 0 0 2px #fff !important;
+    filter: brightness(.88);
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn) * {
+    color: inherit !important;
+    -webkit-text-fill-color: currentColor !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn).highlighted-numpad-btn {
+    background: #2563eb !important;
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+    border: 1px solid #111 !important;
+    outline: none !important;
+    box-shadow: none !important;
+    font-weight: 700 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn).highlighted-numpad-btn {
+    box-shadow: inset 0 0 0 2px #fff !important;
+    filter: brightness(.88);
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn) * {
+    color: inherit !important;
+    -webkit-text-fill-color: currentColor !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn).highlighted-numpad-btn {
+    background: #2563eb !important;
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+    border: 1px solid #111 !important;
+    outline: none !important;
+    box-shadow: none !important;
+    font-weight: 700 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn).highlighted-numpad-btn {
+    box-shadow: inset 0 0 0 2px #fff !important;
+    filter: brightness(.88);
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn) * {
+    color: inherit !important;
+    -webkit-text-fill-color: currentColor !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn).highlighted-numpad-btn {
+    background: #dc2626 !important;
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+    border: 1px solid #111 !important;
+    outline: none !important;
+    box-shadow: none !important;
+    font-weight: 700 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn).highlighted-numpad-btn {
+    box-shadow: inset 0 0 0 2px #fff !important;
+    filter: brightness(.88);
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn) * {
+    color: inherit !important;
+    -webkit-text-fill-color: currentColor !important;
+}
+
+/* Preserve bottom keypad alignment. */
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-container .numpad-section {
+    margin-block-start: auto !important;
+    flex-shrink: 0 !important;
+}
+
+/* Item editor text direction. */
+
+html[dir="rtl"] body .point-of-sale-app
+.nozom-item-popup {
+    direction: rtl !important;
+    text-align: right !important;
+}
+
+html[dir="ltr"] body .point-of-sale-app
+.nozom-item-popup {
+    direction: ltr !important;
+    text-align: left !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+:is(.control-label, .item-name, .item-title,
+.item-notes-input, .item-details-header,
+.item-header, .item-name-description) {
+    text-align: start !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+:is(.control-label, .item-notes-input) {
+    direction: inherit !important;
+}
+
+/* Numeric values remain LTR. */
+
+html body .point-of-sale-app .nozom-item-popup
+:is(
+    [data-fieldname="qty"],
+    [data-fieldname="rate"],
+    [data-fieldname="price_list_rate"],
+    [data-fieldname="conversion_factor"],
+    [data-fieldname="discount_amount"],
+    [data-fieldname="discount_percentage"],
+    [data-fieldname="actual_qty"]
+) input {
+    direction: ltr !important;
+    text-align: end !important;
+}
+
+/* Field styling. */
+
+html body .point-of-sale-app .nozom-item-popup
+.form-control {
+    border: 1px solid var(--border-color, #d1d5db) !important;
+    border-radius: 8px !important;
+    min-height: 40px;
+    box-shadow: none !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.form-control:focus {
+    border-color: #2563eb !important;
+    box-shadow: 0 0 0 2px rgba(37,99,235,.16) !important;
+}
+
+/* Discount mode selector. */
+
+html body .point-of-sale-app .nozom-item-popup
+.discount-type-toggle {
+    display: flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.discount-type-btn {
+    min-height: 38px;
+    min-width: 44px;
+    border-radius: 7px !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.discount-type-btn.active {
+    background: #2563eb !important;
+    color: white !important;
+}
+
+/* Item price and discount badges. */
+
+html body .point-of-sale-app .nozom-item-popup
+.item-price {
+    font-size: 24px !important;
+    font-weight: 800 !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.item-discount {
+    background: rgba(25,135,84,.13) !important;
+    color: var(--text-color) !important;
+    padding: 5px 10px !important;
+    border-radius: 7px !important;
+    font-weight: 700 !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.item-rate {
+    opacity: .75;
+    text-decoration: line-through;
+}
+
+@media (max-height: 700px) {
+    html body .point-of-sale-app .nozom-item-popup
+    .form-control {
+        min-height: 32px;
+    }
+}
+
+/* NOZOM_ITEM_EDITOR_STAGE3S_END */
+
+
+/* NOZOM_ITEM_EDITOR_STAGE3T */
+
+html body .point-of-sale-app .nozom-item-popup
+.frappe-control:focus-within .control-label {
+    color: #2563eb !important;
+    font-weight: 700 !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.item-discount-control:focus-within .form-control {
+    border-color: #2563eb !important;
+    box-shadow: 0 0 0 2px rgba(37,99,235,.14) !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.frappe-control[data-fieldname="conversion_factor"]
+.form-control {
+    font-variant-numeric: tabular-nums;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.form-control {
+    font-variant-numeric: tabular-nums;
+}
+
+/* NOZOM_KEYPAD_HOVER_STAGE3U_BEGIN */
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn):is(:hover, :focus, :active),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn).highlighted-numpad-btn:is(:hover, :focus, :active) {
+    background: #198754 !important;
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+    border: 1px solid #111 !important;
+    filter: brightness(.90);
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn):is(:hover, :focus, :active) * {
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn):is(:hover, :focus, :active),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn).highlighted-numpad-btn:is(:hover, :focus, :active) {
+    background: #2563eb !important;
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+    border: 1px solid #111 !important;
+    filter: brightness(.90);
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn):is(:hover, :focus, :active) * {
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn):is(:hover, :focus, :active),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn).highlighted-numpad-btn:is(:hover, :focus, :active) {
+    background: #2563eb !important;
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+    border: 1px solid #111 !important;
+    filter: brightness(.90);
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn):is(:hover, :focus, :active) * {
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn):is(:hover, :focus, :active),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn).highlighted-numpad-btn:is(:hover, :focus, :active) {
+    background: #dc2626 !important;
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+    border: 1px solid #111 !important;
+    filter: brightness(.90);
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn):is(:hover, :focus, :active) * {
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+}
+
+/* Numeric keys */
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value] {
+    transition: filter .12s ease;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:active {
+    filter: brightness(.85);
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value]:not(.checkout-btn):not([data-button-value="qty"]):not([data-button-value="discount_percentage"]):not([data-button-value="rate"]):not([data-button-value="remove"]):is(:hover, :focus, :active) {
+    background: var(--card-bg, #fff) !important;
+    color: var(--text-color, #111) !important;
+    -webkit-text-fill-color: currentColor !important;
+    border: 1px solid #111 !important;
+    filter: brightness(.92);
+}
+
+/* Done button */
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-container .nozom-item-edit-done:is(:hover, :focus, :active) {
+    background: #198754 !important;
+    color: #fff !important;
+    -webkit-text-fill-color: #fff !important;
+    border: 1px solid #111 !important;
+    filter: brightness(.90);
+}
+
+/* NOZOM_KEYPAD_HOVER_STAGE3U_END */
+
+/* NOZOM_PASTEL_EDITOR_STAGE3V_BEGIN */
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn).highlighted-numpad-btn {
+    background: #E9D5FF !important;
+    color: #6B21A8 !important;
+    -webkit-text-fill-color: #6B21A8 !important;
+    border: 1px solid #222 !important;
+    box-shadow: none !important;
+    outline: none !important;
+    filter: none !important;
+    font-weight: 700 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn):is(:hover, :focus, :active),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn).highlighted-numpad-btn:is(:hover, :focus, :active) {
+    background: #D8B4FE !important;
+    color: #6B21A8 !important;
+    -webkit-text-fill-color: #6B21A8 !important;
+    filter: none !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn).highlighted-numpad-btn {
+    box-shadow: inset 0 0 0 2px #6B21A8 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn) *,
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="qty"]:not(.checkout-btn):is(:hover, :focus, :active) * {
+    color: #6B21A8 !important;
+    -webkit-text-fill-color: #6B21A8 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn).highlighted-numpad-btn {
+    background: #FEF3C7 !important;
+    color: #854D0E !important;
+    -webkit-text-fill-color: #854D0E !important;
+    border: 1px solid #222 !important;
+    box-shadow: none !important;
+    outline: none !important;
+    filter: none !important;
+    font-weight: 700 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn):is(:hover, :focus, :active),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn).highlighted-numpad-btn:is(:hover, :focus, :active) {
+    background: #FDE68A !important;
+    color: #854D0E !important;
+    -webkit-text-fill-color: #854D0E !important;
+    filter: none !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn).highlighted-numpad-btn {
+    box-shadow: inset 0 0 0 2px #854D0E !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn) *,
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="discount_percentage"]:not(.checkout-btn):is(:hover, :focus, :active) * {
+    color: #854D0E !important;
+    -webkit-text-fill-color: #854D0E !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn).highlighted-numpad-btn {
+    background: #DBEAFE !important;
+    color: #1D4ED8 !important;
+    -webkit-text-fill-color: #1D4ED8 !important;
+    border: 1px solid #222 !important;
+    box-shadow: none !important;
+    outline: none !important;
+    filter: none !important;
+    font-weight: 700 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn):is(:hover, :focus, :active),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn).highlighted-numpad-btn:is(:hover, :focus, :active) {
+    background: #BFDBFE !important;
+    color: #1D4ED8 !important;
+    -webkit-text-fill-color: #1D4ED8 !important;
+    filter: none !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn).highlighted-numpad-btn {
+    box-shadow: inset 0 0 0 2px #1D4ED8 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn) *,
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="rate"]:not(.checkout-btn):is(:hover, :focus, :active) * {
+    color: #1D4ED8 !important;
+    -webkit-text-fill-color: #1D4ED8 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn).highlighted-numpad-btn {
+    background: #FEE2E2 !important;
+    color: #B91C1C !important;
+    -webkit-text-fill-color: #B91C1C !important;
+    border: 1px solid #222 !important;
+    box-shadow: none !important;
+    outline: none !important;
+    filter: none !important;
+    font-weight: 700 !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn):is(:hover, :focus, :active),
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn).highlighted-numpad-btn:is(:hover, :focus, :active) {
+    background: #FECACA !important;
+    color: #B91C1C !important;
+    -webkit-text-fill-color: #B91C1C !important;
+    filter: none !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn).highlighted-numpad-btn {
+    box-shadow: inset 0 0 0 2px #B91C1C !important;
+}
+
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn) *,
+html body .point-of-sale-app .cart-container .numpad-section.nozom-keypad-v2 .numpad-btn[data-button-value="remove"]:not(.checkout-btn):is(:hover, :focus, :active) * {
+    color: #B91C1C !important;
+    -webkit-text-fill-color: #B91C1C !important;
+}
+
+/* Soft green Done button */
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-container .nozom-item-edit-done {
+    background: #DCFCE7 !important;
+    color: #166534 !important;
+    -webkit-text-fill-color: #166534 !important;
+    border: 1px solid #222 !important;
+    filter: none !important;
+    font-weight: 800 !important;
+}
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-container .nozom-item-edit-done:is(:hover, :focus, :active) {
+    background: #BBF7D0 !important;
+    color: #166534 !important;
+    -webkit-text-fill-color: #166534 !important;
+    filter: none !important;
+}
+
+/* Item details layout */
+
+html body .point-of-sale-app .nozom-item-popup {
+    padding: 16px !important;
+    gap: 12px !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.frappe-control {
+    margin-block-end: 8px !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.control-label {
+    display: block;
+    margin-block-end: 6px !important;
+    font-size: 13px !important;
+    font-weight: 600 !important;
+}
+
+/* RTL text alignment */
+
+html[dir="rtl"] body .point-of-sale-app
+.nozom-item-popup .control-label,
+
+html[dir="rtl"] body .point-of-sale-app
+.nozom-item-popup .item-notes-input,
+
+html[dir="rtl"] body .point-of-sale-app
+.nozom-item-popup .item-name,
+
+html[dir="rtl"] body .point-of-sale-app
+.nozom-item-popup .item-title {
+    direction: rtl !important;
+    text-align: right !important;
+}
+
+/* LTR text alignment */
+
+html[dir="ltr"] body .point-of-sale-app
+.nozom-item-popup .control-label,
+
+html[dir="ltr"] body .point-of-sale-app
+.nozom-item-popup .item-notes-input,
+
+html[dir="ltr"] body .point-of-sale-app
+.nozom-item-popup .item-name,
+
+html[dir="ltr"] body .point-of-sale-app
+.nozom-item-popup .item-title {
+    direction: ltr !important;
+    text-align: left !important;
+}
+
+/* Numeric values retain their direction and precision */
+
+html body .point-of-sale-app .nozom-item-popup
+:is(
+    [data-fieldname="qty"],
+    [data-fieldname="rate"],
+    [data-fieldname="discount_amount"],
+    [data-fieldname="discount_percentage"],
+    [data-fieldname="conversion_factor"],
+    [data-fieldname="actual_qty"],
+    [data-fieldname="price_list_rate"]
+) input {
+    direction: ltr !important;
+    text-align: center !important;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Cleaner input appearance */
+
+html body .point-of-sale-app .nozom-item-popup
+.form-control {
+    background: var(--control-bg, #f3f4f6) !important;
+    border: 1px solid var(--border-color, #d1d5db) !important;
+    border-radius: 8px !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.form-control:focus {
+    border-color: #8B5CF6 !important;
+    box-shadow: 0 0 0 2px rgba(139,92,246,.15) !important;
+}
+
+/* Notes */
+
+html body .point-of-sale-app .nozom-item-popup
+.item-notes-input {
+    padding-inline: 12px !important;
+    min-height: 40px;
+}
+
+/* Selected invoice row */
+
+html body .point-of-sale-app.nozom-item-edit-active
+.cart-container .cart-item-wrapper.active-item {
+    background: rgba(139,92,246,.08) !important;
+    border-radius: 8px !important;
+    border: 1px solid rgba(139,92,246,.35) !important;
+    border-inline-start: 3px solid #8B5CF6 !important;
+    box-shadow: none !important;
+}
+
+/* Compact screens */
+
+@media (max-height: 700px) {
+    html body .point-of-sale-app .nozom-item-popup {
+        padding: 10px !important;
+        gap: 6px !important;
+    }
+
+    html body .point-of-sale-app .nozom-item-popup
+    .frappe-control {
+        margin-block-end: 3px !important;
+    }
+
+    html body .point-of-sale-app .nozom-item-popup
+    .control-label {
+        margin-block-end: 3px !important;
+    }
+}
+
+/* NOZOM_PASTEL_EDITOR_STAGE3V_END */
+
+/* NOZOM_ITEM_EDITOR_STAGE3W_BEGIN */
+
+html body .point-of-sale-app .nozom-item-popup {
+    --editor-purple: #9333ea;
+    --editor-yellow: #ca8a04;
+    --editor-blue: #2563eb;
+    padding: 18px !important;
+    gap: 14px !important;
+}
+
+/* Arabic direction */
+
+html[lang^="ar"] body .point-of-sale-app .nozom-item-popup,
+html[dir="rtl"] body .point-of-sale-app .nozom-item-popup,
+html body[dir="rtl"] .point-of-sale-app .nozom-item-popup {
+    direction: rtl !important;
+    text-align: right !important;
+}
+
+/* English direction */
+
+html[lang^="en"] body:not([dir="rtl"])
+.point-of-sale-app .nozom-item-popup {
+    direction: ltr !important;
+    text-align: left !important;
+}
+
+/* Field labels */
+
+html body .point-of-sale-app .nozom-item-popup
+:is(.control-label, label) {
+    direction: inherit !important;
+    text-align: start !important;
+    font-size: 14px !important;
+    font-weight: 650 !important;
+    margin-block-end: 7px !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+:is(.frappe-control, .form-group, .control-input-wrapper) {
+    text-align: start !important;
+}
+
+/* Item header */
+
+html body .point-of-sale-app .nozom-item-popup
+:is(.item-header, .item-details-header) {
+    direction: inherit !important;
+    text-align: start !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+:is(.item-name, .item-title, .item-name-description) {
+    font-size: 20px !important;
+    font-weight: 750 !important;
+    text-align: start !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.item-price {
+    font-size: 26px !important;
+    font-weight: 800 !important;
+    white-space: nowrap;
+    unicode-bidi: isolate;
+}
+
+/* Notes */
+
+html body .point-of-sale-app .nozom-item-popup
+:is(textarea, .item-notes-input) {
+    direction: inherit !important;
+    text-align: start !important;
+    font-size: 14px !important;
+    padding: 10px 12px !important;
+    border: 1px solid var(--border-color, #d1d5db) !important;
+    border-radius: 9px !important;
+    box-shadow: none !important;
+}
+
+/* Input styling */
+
+html body .point-of-sale-app .nozom-item-popup
+.form-control {
+    min-height: 44px !important;
+    font-size: 15px !important;
+    border-radius: 9px !important;
+    font-variant-numeric: tabular-nums;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+.frappe-control {
+    margin-block-end: 10px !important;
+}
+
+/* Discount type buttons */
+
+html body .point-of-sale-app .nozom-item-popup
+[data-discount-type] {
+    min-height: 42px !important;
+    min-width: 48px !important;
+    border-radius: 8px !important;
+    font-weight: 650 !important;
+}
+
+html body .point-of-sale-app .nozom-item-popup
+[data-discount-type].active {
+    background: #FEF3C7 !important;
+    color: #854D0E !important;
+    border: 1px solid #CA8A04 !important;
+    box-shadow: none !important;
+}
+
+/* Active keypad field: Quantity */
+
+html body .point-of-sale-app:has(
+    .numpad-btn[data-button-value="qty"].highlighted-numpad-btn
+) .nozom-item-popup [data-fieldname="qty"] .form-control {
+    border: 2px solid #9333EA !important;
+    background: rgba(147,51,234,.07) !important;
+    box-shadow: 0 0 0 3px rgba(147,51,234,.10) !important;
+}
+
+/* Active keypad field: Rate */
+
+html body .point-of-sale-app:has(
+    .numpad-btn[data-button-value="rate"].highlighted-numpad-btn
+) .nozom-item-popup [data-fieldname="rate"] .form-control {
+    border: 2px solid #2563EB !important;
+    background: rgba(37,99,235,.07) !important;
+    box-shadow: 0 0 0 3px rgba(37,99,235,.10) !important;
+}
+
+/* Active keypad field: Discount */
+
+html body .point-of-sale-app:has(
+    .numpad-btn[data-button-value="discount_percentage"].highlighted-numpad-btn
+) .nozom-item-popup
+:is(
+    [data-fieldname="discount_percentage"],
+    [data-fieldname="discount_amount"],
+    .item-discount-control
+) .form-control {
+    border: 2px solid #CA8A04 !important;
+    background: rgba(202,138,4,.08) !important;
+    box-shadow: 0 0 0 3px rgba(202,138,4,.10) !important;
+}
+
+/* Read-only fields */
+
+html body .point-of-sale-app .nozom-item-popup
+:is(.form-control[readonly], .control-value) {
+    opacity: .85;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Compact screens */
+
+@media (max-height: 750px) {
+
+    html body .point-of-sale-app .nozom-item-popup {
+        padding: 10px !important;
+        gap: 7px !important;
+    }
+
+    html body .point-of-sale-app .nozom-item-popup
+    .form-control {
+        min-height: 34px !important;
+        font-size: 13px !important;
+    }
+
+    html body .point-of-sale-app .nozom-item-popup
+    .frappe-control {
+        margin-block-end: 4px !important;
+    }
+
+    html body .point-of-sale-app .nozom-item-popup
+    .control-label {
+        margin-block-end: 3px !important;
+        font-size: 12px !important;
+    }
+}
+
+/* NOZOM_ITEM_EDITOR_STAGE3W_END */
+
+/* NOZOM_EDITOR_DIRECTION_STAGE3X_BEGIN */
+
+/* Explicit direction independent of the page shell. */
+
+html body .point-of-sale-app
+.nozom-item-popup.nozom-editor-rtl[dir="rtl"] {
+    direction: rtl !important;
+    text-align: right !important;
+}
+
+html body .point-of-sale-app
+.nozom-item-popup.nozom-editor-ltr[dir="ltr"] {
+    direction: ltr !important;
+    text-align: left !important;
+}
+
+/* Actual item name and price container. */
+
+html body .point-of-sale-app
+.nozom-item-popup .item-name-desc-price {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    align-items: center !important;
+    direction: inherit !important;
+    gap: 6px 16px !important;
+    width: 100% !important;
+}
+
+html body .point-of-sale-app
+.nozom-item-popup .item-name-desc-price .item-name {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    text-align: start !important;
+    direction: inherit !important;
+    min-width: 0 !important;
+}
+
+html body .point-of-sale-app
+.nozom-item-popup .item-name-desc-price .item-price {
+    grid-column: 2 !important;
+    grid-row: 1 !important;
+    text-align: end !important;
+    direction: inherit !important;
+}
+
+html body .point-of-sale-app
+.nozom-item-popup .item-name-desc-price .item-desc {
+    grid-column: 1 / -1 !important;
+    text-align: start !important;
+}
+
+html body .point-of-sale-app
+.nozom-item-popup .item-desc:empty {
+    display: none !important;
+}
+
+/* Form direction and field positions. */
+
+html body .point-of-sale-app
+.nozom-item-popup .form-container {
+    direction: inherit !important;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    grid-auto-flow: row !important;
+    align-items: start !important;
+    gap: 14px 18px !important;
+}
+
+html body .point-of-sale-app
+.nozom-item-popup .form-container > * {
+    direction: inherit !important;
+    min-width: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+}
+
+/* Arabic labels on the right. */
+
+html body .point-of-sale-app
+.nozom-item-popup.nozom-editor-rtl
+:is(.control-label, label, .form-group, .frappe-control) {
+    direction: rtl !important;
+    text-align: right !important;
+}
+
+/* English labels on the left. */
+
+html body .point-of-sale-app
+.nozom-item-popup.nozom-editor-ltr
+:is(.control-label, label, .form-group, .frappe-control) {
+    direction: ltr !important;
+    text-align: left !important;
+}
+
+/* Text fields and notes. */
+
+html body .point-of-sale-app
+.nozom-item-popup.nozom-editor-rtl
+:is(input, textarea, .control-value) {
+    text-align: right !important;
+}
+
+html body .point-of-sale-app
+.nozom-item-popup.nozom-editor-ltr
+:is(input, textarea, .control-value) {
+    text-align: left !important;
+}
+
+/* Numeric direction without changing numeric values. */
+
+html body .point-of-sale-app
+.nozom-item-popup
+:is(
+    [data-fieldname="qty"],
+    [data-fieldname="rate"],
+    [data-fieldname="discount_amount"],
+    [data-fieldname="discount_percentage"],
+    [data-fieldname="conversion_factor"],
+    [data-fieldname="actual_qty"],
+    [data-fieldname="price_list_rate"]
+) input {
+    direction: ltr !important;
+    font-variant-numeric: tabular-nums;
+}
+
+html body .point-of-sale-app
+.nozom-item-popup .item-note-wrapper {
+    direction: inherit !important;
+    text-align: start !important;
+    width: 100% !important;
+}
+
+/* Discount controls follow the form direction. */
+
+html body .point-of-sale-app
+.nozom-item-popup .item-discount-control {
+    direction: inherit !important;
+    display: flex !important;
+    align-items: flex-end !important;
+    gap: 8px !important;
+}
+
+html body .point-of-sale-app
+.nozom-item-popup .item-discount-value-field {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+}
+
+html body .point-of-sale-app
+.nozom-item-popup .discount-type-toggle {
+    direction: inherit !important;
+    flex: 0 0 auto !important;
+    margin: 0 !important;
+}
+
+/* Consistent field dimensions. */
+
+html body .point-of-sale-app
+.nozom-item-popup .form-control {
+    min-height: 44px !important;
+    padding-inline: 12px !important;
+    border-radius: 9px !important;
+}
+
+@media (max-height: 750px) {
+    html body .point-of-sale-app
+    .nozom-item-popup .form-container {
+        gap: 6px 10px !important;
+    }
+
+    html body .point-of-sale-app
+    .nozom-item-popup .form-control {
+        min-height: 34px !important;
+    }
+}
+
+@media (max-width: 480px) {
+    html body .point-of-sale-app
+    .nozom-item-popup .form-container {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+}
+
+/* NOZOM_EDITOR_DIRECTION_STAGE3X_END */
+
+/* NOZOM_RTL_CORRECTION_STAGE3Z_BEGIN */
+
+/* rtl:begin:ignore */
+
+html body .point-of-sale-app
+section.nozom-item-popup.nozom-editor-rtl[dir="rtl"] {
+    direction: rtl !important;
+    text-align: right !important;
+}
+
+html body .point-of-sale-app
+section.nozom-item-popup.nozom-editor-ltr[dir="ltr"] {
+    direction: ltr !important;
+    text-align: left !important;
+}
+
+html body .point-of-sale-app
+section.nozom-item-popup.nozom-editor-rtl[dir="rtl"]
+:is(
+    .item-details-header,
+    .item-name-desc-price,
+    .item-name,
+    .item-desc,
+    .form-container,
+    .frappe-control,
+    .control-label,
+    .control-input-wrapper,
+    .control-input,
+    .form-group,
+    .item-discount-control,
+    .discount-type-toggle,
+    .item-notes-input,
+    .control-value,
+    input,
+    textarea
+) {
+    direction: rtl !important;
+    text-align: right !important;
+}
+
+html body .point-of-sale-app
+section.nozom-item-popup.nozom-editor-ltr[dir="ltr"]
+:is(
+    .item-details-header,
+    .item-name-desc-price,
+    .item-name,
+    .item-desc,
+    .form-container,
+    .frappe-control,
+    .control-label,
+    .control-input-wrapper,
+    .control-input,
+    .form-group,
+    .item-discount-control,
+    .discount-type-toggle,
+    .item-notes-input,
+    .control-value,
+    input,
+    textarea
+) {
+    direction: ltr !important;
+    text-align: left !important;
+}
+
+/* Header title and close button */
+
+html body .point-of-sale-app
+section.nozom-item-popup[dir]
+.item-details-header {
+    direction: inherit !important;
+    flex-direction: row !important;
+    justify-content: space-between !important;
+}
+
+/* Item name and price */
+
+html body .point-of-sale-app
+section.nozom-item-popup[dir]
+.item-name-desc-price {
+    direction: inherit !important;
+    grid-template-columns: minmax(0, 1fr) auto !important;
+}
+
+html body .point-of-sale-app
+section.nozom-item-popup[dir]
+.item-name-desc-price .item-name {
+    grid-column: 1 !important;
+    text-align: start !important;
+}
+
+html body .point-of-sale-app
+section.nozom-item-popup[dir]
+.item-name-desc-price .item-price {
+    grid-column: 2 !important;
+    direction: inherit !important;
+    text-align: end !important;
+}
+
+/* Numeric inputs retain LTR numeric direction */
+
+html body .point-of-sale-app
+section.nozom-item-popup.nozom-editor-rtl[dir="rtl"]
+:is(
+    [data-fieldname="qty"],
+    [data-fieldname="rate"],
+    [data-fieldname="conversion_factor"],
+    [data-fieldname="discount_amount"],
+    [data-fieldname="discount_percentage"],
+    [data-fieldname="actual_qty"],
+    [data-fieldname="price_list_rate"]
+) input {
+    direction: ltr !important;
+    text-align: right !important;
+}
+
+/* rtl:end:ignore */
+
+/* NOZOM_RTL_CORRECTION_STAGE3Z_END */

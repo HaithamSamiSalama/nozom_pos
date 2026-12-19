@@ -49,7 +49,7 @@ erpnext.PointOfSale.ItemCart = class {
 					<div class="cart-header">
 						<div class="serial-header">#</div>
                         <div class="name-header">${__("Item")}</div>
-						<div class="qty-header">${__("Quantity")}</div>
+						<div class="qty-header">${(/^ar/i.test(nozom_pos.i18n?.get?.() || "") || document.documentElement.dir === "rtl") ? "الكمية" : "Quantity"}</div>
 						<div class="price-header">${__("Rate")}</div>
                         <div class="rate-amount-header">${__("Total")}</div>
 					</div>
@@ -86,7 +86,39 @@ erpnext.PointOfSale.ItemCart = class {
 		const T = nozom_pos.t || __;
 
 		$root.find(".name-header").text(T("Item"));
-		$root.find(".qty-header").text(T("Quantity"));
+
+        // NOZOM_BILINGUAL_KEYPAD_STAGE3Q
+        const nozom_is_ar =
+            /^ar/i.test(nozom_pos.i18n?.get?.() || "") ||
+            document.documentElement.dir === "rtl";
+
+        $root.find(".qty-header").text(
+            nozom_is_ar ? "الكمية" : "Quantity"
+        );
+
+        const nozom_key_labels = {
+            qty: nozom_is_ar ? "تغيير الكمية" : "Change Qty",
+            discount_percentage: nozom_is_ar ? "إضافة خصم" : "Add Discount",
+            rate: nozom_is_ar ? "تعديل السعر" : "Edit Price",
+            remove: nozom_is_ar ? "حذف الصنف" : "Remove Item",
+            delete: "⌫"
+        };
+
+        Object.entries(nozom_key_labels).forEach(([key, label]) => {
+            $root.find(
+                `.nozom-keypad-v2 [data-button-value="${key}"]`
+            ).text(label).attr(
+                "aria-label",
+                key === "delete"
+                    ? (nozom_is_ar ? "حذف رقم" : "Backspace")
+                    : label
+            );
+        });
+
+        $root.find(".nozom-item-edit-done").text(
+            nozom_is_ar ? "تم" : "Done"
+        );
+
 		$root.find(".price-header").text(T("Rate"));
         $root.find(".rate-amount-header").text(T("Total"));
 		$root.find(".nozom-clear-cart-btn").text(T("Clear Cart"));
@@ -309,6 +341,34 @@ erpnext.PointOfSale.ItemCart = class {
 			fieldnames_map: { Quantity: "qty", Discount: "discount_percentage" },
 		});
 
+
+		// NOZOM_KEYPAD_DESIGN_STAGE3L
+		this.$numpad_section.addClass("nozom-keypad-v2");
+
+		const keypad_is_ar =
+			/^ar/i.test(
+				document.documentElement.lang ||
+				frappe.boot?.lang ||
+				frappe.boot?.user?.language ||
+				""
+			) ||
+			document.documentElement.dir === "rtl";
+
+		const keypad_labels = {
+			qty: keypad_is_ar ? "تغيير الكمية" : "Change Qty",
+			discount_percentage: keypad_is_ar ? "إضافة خصم" : "Add Discount",
+			rate: keypad_is_ar ? "تعديل السعر" : "Edit Price",
+            remove: keypad_is_ar ? "حذف الصنف" : "Remove Item",
+            delete: "⌫"
+		};
+
+		Object.entries(keypad_labels).forEach(([action, label]) => {
+			this.$numpad_section
+				.find(`[data-button-value="${action}"]`)
+				.text(label)
+				.attr("aria-label", label);
+		});
+
 		this.$numpad_section.prepend(
 			`<div class="numpad-totals">
 			<span class="numpad-item-qty-total"></span>
@@ -320,6 +380,45 @@ erpnext.PointOfSale.ItemCart = class {
 		this.$numpad_section.append(
 			`<div class="numpad-btn checkout-btn" data-button-value="checkout">${__("Checkout")}</div>`
 		);
+
+		// NOZOM_ITEM_EDIT_STAGE3M
+		const is_ar =
+			document.documentElement.dir === "rtl" ||
+			/^ar/i.test(frappe.boot?.lang || "");
+
+		const $done = $("<button>", {
+			type: "button",
+			class: "nozom-item-edit-done",
+			text: is_ar ? "تم" : "Done"
+		});
+
+		this.$numpad_section.append($done);
+
+		$done.on("click", async (e) => {
+			e.preventDefault();
+			e.stopPropagation();
+
+			if ($done.prop("disabled")) return;
+
+			const details = cur_pos?.item_details;
+			if (!details?.$component?.is(":visible")) return;
+
+			$done.prop("disabled", true);
+
+			try {
+				document.activeElement?.blur();
+
+				await Promise.resolve(
+					details._nozom_keypad_discount_queue
+				);
+
+				await details.events.close_item_details();
+			} finally {
+				$done.prop("disabled", false);
+			}
+		});
+
+
 	}
 
 	bind_events() {
@@ -363,6 +462,10 @@ erpnext.PointOfSale.ItemCart = class {
 		});
 
 		this.$component.on("click", ".checkout-btn", async function () {
+			if (cur_pos?.item_details?.$component?.is(":visible")) {
+				return;
+			}
+
 			if (!$(this).hasClass("highlighted")) return;
 
 			const opened = await me.events.checkout();
@@ -2929,6 +3032,14 @@ ${item_data.notes ? `
 
 	on_numpad_event($btn) {
 		const current_action = $btn.attr("data-button-value");
+
+		if (
+			current_action === "checkout" &&
+			cur_pos?.item_details?.$component?.is(":visible")
+		) {
+			return;
+		}
+
 		const action_is_field_edit = ["qty", "discount_percentage", "rate"].includes(current_action);
 		const action_is_allowed = action_is_field_edit
 			? (current_action == "rate" && this.allow_rate_change) ||
@@ -2988,7 +3099,11 @@ ${item_data.notes ? `
 			return;
 		}
 
-		if (flt(this.numpad_value) > 100 && this.prev_action === "discount_percentage") {
+		if (
+			flt(this.numpad_value) > 100 &&
+			this.prev_action === "discount_percentage" &&
+			cur_pos?.item_details?.item_discount_type !== "amount"
+		) {
 			frappe.show_alert({
 				message: __("Discount cannot be greater than 100%"),
 				indicator: "orange",

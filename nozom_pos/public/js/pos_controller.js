@@ -3823,6 +3823,7 @@ erpnext.PointOfSale.Controller = class {
 			item_row.discount_amount = flt(base - item_row.rate);
 			item_row.amount = flt(item_row.rate) * flt(item_row.qty);
 		} else if (field === "discount_amount") {
+			item_row.discount_percentage = 0;
 			item_row.discount_amount = flt(value);
 			const base = flt(item_row.price_list_rate) || flt(item_row.rate) + flt(value);
 			item_row.rate = flt(base - flt(value));
@@ -4085,7 +4086,18 @@ erpnext.PointOfSale.Controller = class {
 			const field_control = this.item_details[`${field_or_action}_control`];
 			if (!field_control) return;
 			field_control.set_focus();
-			value != "" && field_control.set_value(value);
+			if (value !== "" && value != null) {
+				const details = this.item_details;
+				const name = details.current_item?.name;
+				const doctype = details.doctype;
+
+				return Promise.resolve(field_control.set_value(value))
+					.then(() => {
+						if (details.current_item?.name !== name) return;
+						const row = frappe.get_doc(doctype, name);
+						return details.sync_item_details_values(row);
+					});
+			}
 		}
 	}
 
