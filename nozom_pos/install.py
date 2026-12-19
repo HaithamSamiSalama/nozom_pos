@@ -341,7 +341,7 @@ def ensure_pos_workspace():
 
 	if frappe.db.exists("Workspace", WORKSPACE_NAME):
 		workspace = frappe.get_doc("Workspace", WORKSPACE_NAME)
-		if (workspace.module or "") != MODULE_NAME or (workspace.app or "") not in (APP_NAME, ""):
+		if (workspace.module or "") != MODULE_NAME:
 			return None
 		if _workspace_is_canonical(workspace):
 			return workspace.name
@@ -360,7 +360,7 @@ def _workspace_is_canonical(workspace):
 		return False
 	if (workspace.title or "") != WORKSPACE_NAME:
 		return False
-	if workspace.module != MODULE_NAME or workspace.app != APP_NAME:
+	if workspace.module != MODULE_NAME:
 		return False
 	if not workspace.public or workspace.is_hidden:
 		return False
@@ -382,7 +382,6 @@ def _apply_pos_workspace(workspace):
 	workspace.label = WORKSPACE_NAME
 	workspace.title = WORKSPACE_NAME
 	workspace.module = MODULE_NAME
-	workspace.app = APP_NAME
 	workspace.public = 1
 	workspace.is_hidden = 0
 	workspace.hide_custom = 0
@@ -403,8 +402,7 @@ def delete_pos_workspace():
 	if not frappe.db.exists("Workspace", WORKSPACE_NAME):
 		return
 	module = frappe.db.get_value("Workspace", WORKSPACE_NAME, "module")
-	app = frappe.db.get_value("Workspace", WORKSPACE_NAME, "app")
-	if module != MODULE_NAME or app != APP_NAME:
+	if module != MODULE_NAME:
 		return
 	_delete_app_doc("Workspace", WORKSPACE_NAME)
 
