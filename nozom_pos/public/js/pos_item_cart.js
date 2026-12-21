@@ -394,6 +394,35 @@ erpnext.PointOfSale.ItemCart = class {
 
 		this.$numpad_section.append($done);
 
+
+		// NOZOM_POS_STAGE3T_ENTER_APPLY
+		// Enter from an item-edit input performs the same action as Apply.
+		$(document).off("keydown.nozomEnterApply");
+		$(document).on(
+			"keydown.nozomEnterApply",
+			"input:not([type=hidden])",
+			function (event) {
+				if (event.key !== "Enter" ||
+					event.isComposing ||
+					event.repeat ||
+					event.ctrlKey ||
+					event.altKey ||
+					event.metaKey ||
+					event.shiftKey) return;
+
+				const details = cur_pos?.item_details;
+				if (!details?.$component?.is(":visible")) return;
+				if (!details.$component[0]?.contains(this)) return;
+				if ($done.prop("disabled")) return;
+
+				event.preventDefault();
+				event.stopPropagation();
+
+				this.blur();
+				$done.trigger("click");
+			}
+		);
+
 		$done.on("click", async (e) => {
 			e.preventDefault();
 			e.stopPropagation();
