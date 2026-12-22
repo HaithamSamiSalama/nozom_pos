@@ -659,3 +659,18 @@ Opening cash total is out of range.,إجمالي النقدية الافتتاح
 Cash Drawer Configuration,إعدادات درج النقدية
 Configure only one Cash payment mode per POS Profile. Multiple cash drawer payment modes are not supported.,يجب تحديد وسيلة دفع نقدية واحدة فقط لكل ملف نقاط بيع. لا يدعم جرد الصندوق أكثر من وسيلة دفع نقدية حالياً.
 Cash payment configuration cannot be changed while an affected POS period is open. Close the period first.,لا يمكن تغيير إعدادات الدفع النقدي أثناء وجود فترة صندوق مفتوحة متأثرة بالتغيير. يرجى إقفال الفترة أولاً.
+Keyboard Shortcuts,اختصارات لوحة المفاتيح
+Enable Keyboard Shortcuts,تفعيل اختصارات لوحة المفاتيح
+Show Keyboard Shortcut Bar,إظهار شريط الاختصارات
+None,بدون
+Item Search,البحث عن صنف
+Edit Quantity,تعديل الكمية
+Edit Price,تعديل السعر
+Hold Invoice,تعليق الفاتورة
+Recall Invoice,استرجاع فاتورة معلقة
+Cash Payment,الدفع النقدي
+Card Payment,الدفع بالبطاقة
+Payment Screen,شاشة الدفع
+Reprint Last Invoice,طباعة آخر فاتورة
+Invalid keyboard shortcut: {0},اختصار لوحة مفاتيح غير صالح: {0}
+Keyboard shortcut functions must be unique.,لا يمكن تخصيص نفس الوظيفة لأكثر من مفتاح.

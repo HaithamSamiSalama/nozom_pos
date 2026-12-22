@@ -1101,6 +1101,13 @@ nozom_pos.checkout_popup = (() => {
 					recovered.applied = st.applied;
 					recovered.cash_received = st.cash_received;
 					await controller.clear_local_cart?.();
+					try {
+					    nozom_pos.keyboard_cashier?.rememberLastReceipt?.(
+					        controller, recovered, st.frm?.doc
+					    );
+					} catch (keyboard_error) {
+					    console.warn("NOZOM receipt shortcut:", keyboard_error);
+					}
 					enter_success(recovered);
 					return;
 				}
@@ -1162,6 +1169,13 @@ nozom_pos.checkout_popup = (() => {
 					result.outstanding_amount = remaining_due(st);
 				}
 
+				try {
+				    nozom_pos.keyboard_cashier?.rememberLastReceipt?.(
+				        controller, result, st.frm?.doc
+				    );
+				} catch (keyboard_error) {
+				    console.warn("NOZOM receipt shortcut:", keyboard_error);
+				}
 				enter_success(result);
 			}, { max_ms: 35000, freeze: true });
 		} catch (e) {
@@ -1184,6 +1198,13 @@ nozom_pos.checkout_popup = (() => {
 						recovered.cash_received = st.cash_received;
 						await controller.clear_local_cart?.();
 						nozom_pos.offline?.network?.mark_reachable?.({ reason: "checkout_recovered" });
+						try {
+						    nozom_pos.keyboard_cashier?.rememberLastReceipt?.(
+						        controller, recovered, st.frm?.doc
+						    );
+						} catch (keyboard_error) {
+						    console.warn("NOZOM receipt shortcut:", keyboard_error);
+						}
 						enter_success(recovered);
 						return;
 					}
@@ -1702,6 +1723,25 @@ nozom_pos.checkout_popup = (() => {
 	}
 
 	async function open(ctrl) {
+        if (ctrl._nozom_keyboard_checkout_opening) {
+            return false;
+        }
+
+        const keyboardPreference =
+            nozom_pos.keyboard_cashier?.takePaymentIntent?.(ctrl);
+
+        ctrl._nozom_keyboard_checkout_opening = true;
+
+        try {
+            return await open_checkout(
+                ctrl, keyboardPreference
+            );
+        } finally {
+            ctrl._nozom_keyboard_checkout_opening = false;
+        }
+    }
+
+    async function open_checkout(ctrl, keyboardPreference) {
 		controller = ctrl;
 		processing = false;
 		const frm = ctrl.frm;
@@ -1761,6 +1801,36 @@ nozom_pos.checkout_popup = (() => {
 		} else {
 			assign_opening_payment(state);
 		}
+		if (!is_return_state(state) &&
+            (keyboardPreference === "cash" ||
+             keyboardPreference === "card")) {
+
+            const configured =
+                helper?.list_from_settings?.(ctrl.settings) || [];
+
+            const eligible = state.modes.filter(row =>
+                configured.some(pay =>
+                    pay.mode_of_payment === row.mode_of_payment &&
+                    pay.type === row.type &&
+                    pay.account === row.account
+                )
+            );
+
+            const preferred =
+                nozom_pos.keyboard_cashier?.preferredPaymentMode?.(
+                    eligible, keyboardPreference
+                );
+
+            if (preferred) {
+                switch_selected_mode(state, preferred);
+            } else {
+                notify(
+                    __("Select the payment method manually."),
+                    "orange"
+                );
+            }
+        }
+
 		set_buffer_from_selected(state);
 		sync_totals(state);
 

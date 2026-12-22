@@ -614,7 +614,14 @@ erpnext.PointOfSale.ItemCart = class {
 		this.$cart_items_wrapper.on("click", ".cart-item-wrapper", function () {
 			const $cart_item = $(this);
 
-			me.toggle_item_highlight(this);
+			if (me.keyboard_selection_enabled() &&
+				!window.cur_pos?.item_details?.$component?.is(":visible")) {
+				me.keyboard_select_cart_row(
+					unescape($cart_item.attr("data-row-name"))
+				);
+			} else {
+				me.toggle_item_highlight(this);
+			}
 
 			const numpad_section_hidden = !me.$numpad_section.is(":visible");
 			if (numpad_section_hidden) {
@@ -782,6 +789,47 @@ erpnext.PointOfSale.ItemCart = class {
 				this.hide_discount_control();
 			}
 		});
+	}
+
+	// NOZOM_KEYBOARD_AUTO_SELECTION
+	keyboard_selection_enabled() {
+		const pos = window.cur_pos;
+		return pos?.cart === this &&
+			[true, 1, "1"].includes(
+				pos.settings?.nozom_pos_keyboard_enabled
+			);
+	}
+
+	keyboard_select_cart_row(name) {
+		if (!this.keyboard_selection_enabled()) return false;
+
+		const doc = this.events.get_frm()?.doc;
+		const rows = this.$cart_items_wrapper.find(".cart-item-wrapper");
+
+		if (!doc || Number(doc.docstatus) !== 0) return false;
+
+		const valid = rows.filter(function () {
+			const rowName = $(this).attr("data-row-name");
+			return (doc.items || []).some(
+				item => item.name && escape(item.name) === rowName
+			);
+		});
+
+		let selected = name
+			? valid.filter(function () {
+				return $(this).attr("data-row-name") === escape(name);
+			})
+			: valid.filter(".active-item");
+
+		if (selected.length !== 1) {
+			selected = valid.last();
+		}
+
+		rows.not(selected).removeClass("active-item");
+		selected.addClass("active-item");
+		this.item_is_selected = selected.length === 1;
+
+		return this.item_is_selected;
 	}
 
 	toggle_item_highlight(item) {
@@ -3079,6 +3127,9 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 
 	update_item_html(item, remove_item) {
 		const $item = this.get_cart_item(item);
+		const previousQty = Number($item.attr("data-nozom-selection-qty"));
+		const wasSelected = $item.hasClass("active-item");
+		const wasPresent = $item.length > 0;
 
 		if (remove_item) {
 			$item && $item.next().remove() && $item.remove();
@@ -3092,6 +3143,24 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 
 		this.update_empty_cart_section(no_of_cart_items);
         this.renumber_cart_lines();
+
+		if (this.keyboard_selection_enabled() &&
+			!window.cur_pos?.item_details?.$component?.is(":visible")) {
+			if (remove_item) {
+				this.keyboard_select_cart_row();
+			} else {
+				const row = this.get_item_from_frm(item);
+				const qty = Number(row?.qty);
+				const increased = Number.isFinite(previousQty) &&
+					Number.isFinite(qty) && qty > previousQty;
+
+				if (!wasPresent || increased || wasSelected) {
+					this.keyboard_select_cart_row(row?.name);
+				} else {
+					this.keyboard_select_cart_row();
+				}
+			}
+		}
 	}
 
 	render_cart_item(item_data, $item_to_update) {
@@ -3104,6 +3173,11 @@ d.$wrapper.addClass("nozom-pos-centered-dialog");
 			);
 			$item_to_update = this.get_cart_item(item_data);
 		}
+
+		$item_to_update.attr(
+			"data-nozom-selection-qty",
+			String(item_data.qty ?? 0)
+		);
 
 		const safe = (v) =>
 			frappe.utils.escape_html(String(v ?? ""));

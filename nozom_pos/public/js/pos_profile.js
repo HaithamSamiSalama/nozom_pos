@@ -192,3 +192,30 @@ function render_nozom_print_logo_preview(frm) {
 		</div>
 	`);
 }
+
+
+/* NOZOM POS keyboard profile validation */
+frappe.ui.form.on("POS Profile", {
+    validate(frm) {
+        if (Number(frm.doc.nozom_pos_keyboard_enabled) !== 1) {
+            return;
+        }
+
+        const seen = new Set();
+
+        for (let i = 1; i <= 12; i++) {
+            const field = `nozom_pos_keyboard_f${i}`;
+            const value = frm.doc[field];
+
+            if (!value || value === "None") continue;
+
+            if (seen.has(value)) {
+                frappe.throw(
+                    __("Keyboard shortcut functions must be unique.")
+                );
+            }
+
+            seen.add(value);
+        }
+    }
+});

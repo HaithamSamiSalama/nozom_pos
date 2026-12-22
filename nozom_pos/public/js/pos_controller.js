@@ -369,6 +369,7 @@ erpnext.PointOfSale.Controller = class {
 			await this.maybe_restore_local_cart();
 			await this.recover_unresolved_checkouts({ reason: "pos_init" });
 			await nozom_pos.i18n?.boot_on_pos?.();
+			nozom_pos.keyboard_cashier?.mount?.(this);
 
 			this.prepare_btns();
 
@@ -1854,10 +1855,26 @@ erpnext.PointOfSale.Controller = class {
 				},
 				remove_item_from_cart: () => this.remove_item_from_cart(),
 				get_item_stock_map: () => this.item_stock_map,
-				close_item_details: () => {
-					this.item_details.toggle_item_details_section(null);
+				close_item_details: async () => {
+					const keyboardEnabled =
+						this.cart.keyboard_selection_enabled?.();
+
+					if (!keyboardEnabled) {
+						this.item_details.toggle_item_details_section(null);
+						this.cart.prev_action = null;
+						this.cart.toggle_item_highlight();
+						return;
+					}
+
+					const doc = this.frm?.doc;
+					const selectedName = this.item_details.current_item?.name;
+
+					await this.item_details.toggle_item_details_section(null);
 					this.cart.prev_action = null;
-					this.cart.toggle_item_highlight();
+
+					if (this.frm?.doc === doc) {
+						this.cart.keyboard_select_cart_row(selectedName);
+					}
 				},
 				get_available_stock: (item_code, warehouse) => this.get_available_stock(item_code, warehouse),
 			},

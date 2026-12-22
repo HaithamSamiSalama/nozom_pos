@@ -119,7 +119,7 @@ nozom_pos.offline.qr = (() => {
 		return `<div class="nozom-location-qr" style="text-align:center;margin-top:10px;">
 			<div style="font-weight:700;margin-bottom:4px;">${frappe.utils.escape_html(label)}</div>
 			<div>${img}</div>
-			<div style="font-size:11px;color:#555;margin-top:4px;">${frappe.utils.escape_html(hint)}</div>
+			<div style="font-size:11px;color:#000000;margin-top:4px;">${frappe.utils.escape_html(hint)}</div>
 		</div>`;
 	}
 

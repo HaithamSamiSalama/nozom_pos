@@ -145,6 +145,9 @@ def _invoice_owned_fields():
 	]
 
 
+from nozom_pos.config.keyboard_shortcuts import profile_fields
+
+
 NOZOM_POS_CUSTOM_FIELDS = {
 	"POS Profile": [
 		# Shared NOZOM Settings (tab, printing, period, scale, discount) are
@@ -163,7 +166,7 @@ NOZOM_POS_CUSTOM_FIELDS = {
 			"insert_after": "nozom_pos_security_section",
 			"description": "Supervisor password required to cancel or return invoices from POS, and to discard failed offline transactions.",
 		},
-	],
+	] + profile_fields(),
 
 	"Sales Invoice": _invoice_owned_fields() + [
 		{

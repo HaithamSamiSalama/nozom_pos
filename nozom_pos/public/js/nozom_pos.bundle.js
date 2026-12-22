@@ -54,3 +54,8 @@ import "./pos_payment.js";
 import "./pos_past_order_list.js";
 import "./pos_past_order_summary.js";
 import "./pos_controller.js";
+
+import "./keyboard_shortcuts.js";
+import "./keyboard_labels.js";
+import "./keyboard_bar.js";
+import "./keyboard_cashier.js";

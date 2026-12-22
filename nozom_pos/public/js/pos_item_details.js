@@ -232,7 +232,7 @@ erpnext.PointOfSale.ItemDetails = class {
 
 		await Promise.all(pending_controls);
 
-		this.render_item_discount_control(item);
+		await this.render_item_discount_control(item);
 		this.$form_container
 			.find(".item-discount-control")
 			.insertAfter(this.$form_container.find(".rate-control"));
@@ -296,7 +296,7 @@ erpnext.PointOfSale.ItemDetails = class {
 			.find(`.discount-type-btn[data-discount-type="${this.item_discount_type}"]`)
 			.addClass("active");
 
-		this.$form_container.find(".item-discount-control .discount-type-btn").on("click", function () {
+		this.$form_container.find(".item-discount-control .discount-type-btn").on("click", async function () {
 			if (!me.allow_discount_change) return;
 			me.item_discount_type = $(this).attr("data-discount-type");
 
@@ -307,11 +307,23 @@ erpnext.PointOfSale.ItemDetails = class {
 			}
 			me.$form_container.find(".item-discount-control .discount-type-btn").removeClass("active");
 			$(this).addClass("active");
-			me.refresh_item_discount_value_field(frappe.get_doc(me.doctype, me.name) || item);
-			me.item_discount_value_control && me.item_discount_value_control.set_focus();
+			const selected_name = me.current_item?.name;
+
+			try {
+				await me.refresh_item_discount_value_field(
+					frappe.get_doc(me.doctype, me.name) || item
+				);
+
+				if (me.current_item?.name === selected_name &&
+					me.$component.is(":visible")) {
+					me.item_discount_value_control?.set_focus();
+				}
+			} catch (error) {
+				console.error("NOZOM discount control:", error);
+			}
 		});
 
-		this.refresh_item_discount_value_field(item);
+		return this.refresh_item_discount_value_field(item);
 	}
 
 	refresh_item_discount_value_field(item) {
@@ -327,7 +339,8 @@ erpnext.PointOfSale.ItemDetails = class {
 				fieldname: is_amount ? "discount_amount" : "discount_percentage",
 				options: is_amount ? this.currency : "",
 				onchange: function () {
-					if (me._nozom_rendering_form) return;
+					if (me._nozom_rendering_form ||
+						me._nozom_discount_initializing) return;
 					const value = flt(this.value);
 					me._nozom_manual_discount_queue = Promise.resolve(
 						me._nozom_manual_discount_queue
@@ -342,14 +355,18 @@ erpnext.PointOfSale.ItemDetails = class {
 
 		this.item_discount_value_control.df.read_only = !this.allow_discount_change;
 		this.item_discount_value_control.refresh();
-		const previous_rendering = this._nozom_rendering_form;
-		this._nozom_rendering_form = true;
+		const control = this.item_discount_value_control;
+		this._nozom_discount_initializing =
+			(this._nozom_discount_initializing || 0) + 1;
 
-		const pending_value = Promise.resolve(
-			this.item_discount_value_control.set_value(current_value)
-		).finally(() => {
-			this._nozom_rendering_form = previous_rendering;
-		});
+		const pending_value = Promise.resolve()
+			.then(() => control.set_value(current_value))
+			.finally(() => {
+				this._nozom_discount_initializing = Math.max(
+					0,
+					(this._nozom_discount_initializing || 1) - 1
+				);
+			});
 
 		if (!this.allow_discount_change) {
 			this.$form_container.find(".item-discount-control .discount-type-btn").prop("disabled", true);

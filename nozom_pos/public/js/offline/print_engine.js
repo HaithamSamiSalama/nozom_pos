@@ -479,7 +479,7 @@ nozom_pos.offline.print_engine = (() => {
 					body {
 						font-family: Arial, Tahoma, sans-serif;
 						font-size: 12px;
-						color: #111;
+						color: #000000;
 						max-width: 76mm;
 						margin: 0 auto;
 						padding: 2mm;
@@ -488,17 +488,17 @@ nozom_pos.offline.print_engine = (() => {
 					.center { text-align: center; }
 					.logo { max-width: 90%; max-height: 60px; }
 					.draft {
-						border: 2px solid #111;
+						border: 2px solid #000000;
 						font-size: 20px;
 						font-weight: bold;
 						padding: 7px;
 						margin: 10px 0;
 					}
-					hr { border: 0; border-top: 1px dashed #555; }
+					hr { border: 0; border-top: 1px dashed #000000; }
 					table { width: 100%; border-collapse: collapse; }
 					td,th {
 						padding: 5px 2px;
-						border-bottom: 1px solid #ddd;
+						border-bottom: 1px solid #000000;
 						text-align: center;
 					}
 					td:first-child {
@@ -513,10 +513,33 @@ nozom_pos.offline.print_engine = (() => {
 					}
 					.grand {
 						font-size: 15px;
-						border-top: 1px solid #111;
-						border-bottom: 1px solid #111;
+						border-top: 1px solid #000000;
+						border-bottom: 1px solid #000000;
 					}
 					.address { white-space: pre-line; }
+
+/* NOZOM_PURE_BLACK_PRINT_V1 */
+
+body {
+    color: #000000 !important;
+    background-color: #ffffff !important;
+    opacity: 1 !important;
+}
+
+body *:not(img):not(svg):not(svg *) {
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+    border-color: #000000 !important;
+    opacity: 1 !important;
+    text-shadow: none !important;
+}
+
+@media print {
+    body {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+}
 				</style>
 			</head>
 			<body>

@@ -29,8 +29,30 @@ nozom_pos.offline.local_print = (() => {
 			cstr(title || "")
 		)}</title>
 			<style>
-				body{font-family:Arial,"Noto Sans Arabic",sans-serif;font-size:13px;margin:12px;color:#111}
+				body{font-family:Arial,"Noto Sans Arabic",sans-serif;font-size:13px;margin:12px;color:#000000}
 				@media print{body{margin:0}}
+/* NOZOM_PURE_BLACK_PRINT_V1 */
+
+body {
+    color: #000000 !important;
+    background-color: #ffffff !important;
+    opacity: 1 !important;
+}
+
+body *:not(img):not(svg):not(svg *) {
+    color: #000000 !important;
+    -webkit-text-fill-color: #000000 !important;
+    border-color: #000000 !important;
+    opacity: 1 !important;
+    text-shadow: none !important;
+}
+
+@media print {
+    body {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+}
 			</style></head><body>${body_html}</body></html>`);
 		w.document.close();
 		try {

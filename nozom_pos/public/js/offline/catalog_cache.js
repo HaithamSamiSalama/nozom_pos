@@ -173,6 +173,21 @@ nozom_pos.offline.catalog = (() => {
 		} catch (e) {
 			return {
 				name: settings.name,
+				// NOZOM_KEYBOARD_OFFLINE_SETTINGS
+				nozom_pos_keyboard_enabled: settings.nozom_pos_keyboard_enabled ?? 0,
+				nozom_pos_keyboard_show_bar: settings.nozom_pos_keyboard_show_bar ?? 0,
+				nozom_pos_keyboard_f1: settings.nozom_pos_keyboard_f1 ?? null,
+				nozom_pos_keyboard_f2: settings.nozom_pos_keyboard_f2 ?? null,
+				nozom_pos_keyboard_f3: settings.nozom_pos_keyboard_f3 ?? null,
+				nozom_pos_keyboard_f4: settings.nozom_pos_keyboard_f4 ?? null,
+				nozom_pos_keyboard_f5: settings.nozom_pos_keyboard_f5 ?? null,
+				nozom_pos_keyboard_f6: settings.nozom_pos_keyboard_f6 ?? null,
+				nozom_pos_keyboard_f7: settings.nozom_pos_keyboard_f7 ?? null,
+				nozom_pos_keyboard_f8: settings.nozom_pos_keyboard_f8 ?? null,
+				nozom_pos_keyboard_f9: settings.nozom_pos_keyboard_f9 ?? null,
+				nozom_pos_keyboard_f10: settings.nozom_pos_keyboard_f10 ?? null,
+				nozom_pos_keyboard_f11: settings.nozom_pos_keyboard_f11 ?? null,
+				nozom_pos_keyboard_f12: settings.nozom_pos_keyboard_f12 ?? null,
 				warehouse: settings.warehouse,
 				currency: settings.currency,
 				selling_price_list: settings.selling_price_list,

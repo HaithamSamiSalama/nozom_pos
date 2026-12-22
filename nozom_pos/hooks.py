@@ -401,6 +401,7 @@ doc_events = {
         "before_insert": "nozom_pos.printing_setup.set_pos_profile_print_defaults",
         "validate": [
             "nozom_pos.printing_setup.validate_pos_profile_nozom_settings",
+            "nozom_pos.config.keyboard_shortcuts.validate_keyboard_profile",
             "nozom_pos.api.period_cash_configuration_guard.validate_pos_profile_cash_configuration",
         ],
     },
