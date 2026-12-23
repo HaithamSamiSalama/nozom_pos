@@ -45,6 +45,9 @@ erpnext.PointOfSale.ItemSelector = class {
 		this.wrapper = wrapper;
 		this.events = events;
 		this.pos_profile = pos_profile;
+		this.scale_settings = settings;
+		this._scale_scan_queue = Promise.resolve();
+		this._scale_pending = 0;
 		this.hide_images = settings.hide_images;
 		this.item_display_class = this.hide_images ? "hide-item-image" : "show-item-image";
 		this.auto_add_item = settings.auto_add_item_to_cart;
@@ -721,6 +724,11 @@ erpnext.PointOfSale.ItemSelector = class {
 		const scanner_options = {
 			onScan: (sScancode) => {
 				if (
+					this.$component?.[0]?.isConnected &&
+					this.$component.is(":visible") &&
+					this.handle_scale_scan(sScancode)
+				) return;
+				if (
 					this.search_field &&
 					this.$component?.[0]?.isConnected &&
 					this.$component.is(":visible")
@@ -812,6 +820,17 @@ erpnext.PointOfSale.ItemSelector = class {
 
 		// for selecting the last filtered item on search
 		frappe.ui.keys.on("enter", () => {
+			if (this._scale_pending) return;
+
+			if (
+				this.$component.is(":visible") &&
+				this.handle_scale_scan(
+					this.search_field.get_value()
+				)
+			) {
+				return;
+			}
+
 			const selector_is_visible = this.$component.is(":visible");
 			if (!selector_is_visible || this.search_field.get_value() === "") return;
 
@@ -829,6 +848,168 @@ erpnext.PointOfSale.ItemSelector = class {
 				this.barcode_scanned = false;
 				this.set_search_value("");
 			}
+		});
+	}
+
+
+	get_scale_rules() {
+		const settings = window.cur_pos?.settings || this.scale_settings || {};
+		if (!cint(settings.scale_barcode_enabled)) return [];
+		return Array.isArray(settings.scale_barcode_rules)
+			? settings.scale_barcode_rules : [];
+	}
+
+	is_scale_candidate(raw) {
+		const code = String(raw || "").trim();
+		return this.get_scale_rules().some((rule) =>
+			String(rule.prefix || "") &&
+			code.startsWith(String(rule.prefix)) &&
+			code.length === cint(rule.length)
+		);
+	}
+
+	handle_scale_scan(raw) {
+		const code = String(raw || "").trim();
+		if (!this.is_scale_candidate(code)) return false;
+
+		clearTimeout(this.last_search);
+		this.next_items_request_token();
+		this.barcode_scanned = false;
+		this._scale_pending += 1;
+
+		if (this.search_field?.$input) {
+			this.search_field.$input.val("");
+		}
+		this.$clear_search_btn?.toggle?.(false);
+
+		const controller = window.cur_pos;
+		const invoice = this.events.get_frm?.()?.doc;
+
+		this._scale_scan_queue = this._scale_scan_queue
+			.then(async () => {
+				if (
+					controller !== window.cur_pos ||
+					invoice !== this.events.get_frm?.()?.doc
+				) {
+					throw new Error(__("Invoice changed. Scan again."));
+				}
+				await this.add_scale_barcode(code);
+			})
+			.catch((error) => {
+				frappe.show_alert({
+					message: error.message || __("Scale barcode rejected."),
+					indicator: "red",
+				});
+				frappe.utils.play_sound("error");
+			})
+			.finally(() => {
+				this._scale_pending -= 1;
+			});
+
+		return true;
+	}
+
+	async add_scale_barcode(code) {
+		const parse = window.nozom_core?.commerce?.parse_scale_barcode;
+
+		if (typeof parse !== "function") {
+			throw new Error(__("Scale barcode engine is unavailable."));
+		}
+
+		const rules = this.get_scale_rules();
+		const matches = rules.filter((rule) =>
+			String(rule.prefix || "") &&
+			code.startsWith(String(rule.prefix)) &&
+			code.length === cint(rule.length)
+		);
+
+		if (matches.length !== 1) {
+			throw new Error(__("Ambiguous scale barcode rule."));
+		}
+
+		// Use shared Core barcode parsing, matching Market.
+		const parsed = parse(code, matches);
+
+		if (!parsed || !Number.isFinite(parsed.value) || parsed.value <= 0) {
+			throw new Error(__("Invalid scale barcode value."));
+		}
+
+		if (!["weight", "price"].includes(parsed.value_type)) {
+			throw new Error(__("Unsupported scale barcode value type."));
+		}
+
+		if (!(await this.memory_catalog_ready())) {
+			throw new Error(__("Item catalog is not ready. Refresh and scan again."));
+		}
+
+		const mem = window.nozom_pos?.offline?.memory_catalog;
+		const method = String(parsed.item_id_method || "").toLowerCase();
+		const hint = String(parsed.item_code_hint || "");
+		let item = null;
+
+		if (method === "item code") {
+			item = mem.get_item(hint);
+		} else if (method === "barcode" || method === "item barcode") {
+			const result = mem.lookup_barcode(hint);
+			if (result?.status === "exact") item = result.item;
+		} else {
+			throw new Error(__("Unsupported scale item identification method."));
+		}
+
+		if (!item || !this.can_auto_add_item(item)) {
+			throw new Error(__("Scale item or selling price is unavailable."));
+		}
+
+		if (cint(item.has_serial_no) || cint(item.has_batch_no)) {
+			throw new Error(__("Serial or batch item requires manual selection."));
+		}
+
+		const kg = ["kg", "kilogram", "kilograms", "كجم", "كيلو", "كيلوجرام", "كيلو جرام", "كيلوغرام"];
+		const uom = String(item.uom || "").trim().toLowerCase();
+
+		if (!kg.includes(uom)) {
+			throw new Error(__("Scale item must use kilogram selling UOM."));
+		}
+
+		if (!Number.isFinite(Number(item.conversion_factor)) ||
+			Number(item.conversion_factor) <= 0) {
+			throw new Error(__("Invalid item UOM conversion."));
+		}
+
+		const controller = window.cur_pos;
+
+		if (!controller?.on_cart_update) {
+			throw new Error(__("POS cart is unavailable."));
+		}
+
+		let quantity = parsed.value;
+
+		if (parsed.value_type === "price") {
+			if (parsed.price_tax_mode !== "Tax Exclusive") {
+				throw new Error(__("Tax inclusive scale price requires validation."));
+			}
+
+			const rate = Number(item.price_list_rate);
+
+			if (!Number.isFinite(rate) || rate <= 0) {
+				throw new Error(__("Invalid scale item selling price."));
+			}
+
+			quantity = parsed.value / rate;
+
+			if (!Number.isFinite(quantity) || quantity <= 0) {
+				throw new Error(__("Invalid calculated scale quantity."));
+			}
+		}
+
+		await controller.on_cart_update({
+			field: "qty",
+			value: quantity,
+			qty_operation: "increment",
+			item: {
+				...item,
+				rate: item.price_list_rate,
+			},
 		});
 	}
 

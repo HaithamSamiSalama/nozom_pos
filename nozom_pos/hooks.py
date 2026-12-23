@@ -35,6 +35,9 @@ override_doctype_class = {
 
 # Commerce Stage 02: closing invoice fetch uses profile/opening resolver.
 override_whitelisted_methods = {
+    "erpnext.selling.page.point_of_sale.point_of_sale.get_pos_profile_data": (
+        "nozom_pos.overrides.point_of_sale.get_pos_profile_data"
+    ),
     "erpnext.accounts.doctype.pos_closing_entry.pos_closing_entry.get_invoices": (
         "nozom_pos.overrides.pos_closing_entry.get_invoices"
     ),

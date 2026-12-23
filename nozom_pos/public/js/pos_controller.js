@@ -3401,8 +3401,23 @@ erpnext.PointOfSale.Controller = class {
 			item_row = this.get_item_from_frm(item);
 			const item_row_exists = !$.isEmptyObject(item_row);
 
-			const from_selector = field === "qty" && value === "+1";
-			if (from_selector) value = flt(item_row.qty) + flt(value);
+			const explicit_increment =
+				field === "qty" && args.qty_operation === "increment";
+
+			const from_selector =
+				field === "qty" && (value === "+1" || explicit_increment);
+
+			if (explicit_increment) {
+				const increment = Number(value);
+
+				if (!Number.isFinite(increment) || increment <= 0) {
+					throw new Error("Invalid quantity increment");
+				}
+
+				value = flt(item_row?.qty || 0) + increment;
+			} else if (from_selector) {
+				value = flt(item_row?.qty || 0) + flt(value);
+			}
 
 			if (item_row_exists) {
 				if (field === "qty") value = flt(value);

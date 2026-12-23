@@ -13133,3 +13133,87 @@ screen and (max-width: 1024px) and (orientation: portrait) {
         z-index: 10;
     }
 }
+
+
+/* NOZOM_POS_SQUARE_SCREEN_STAGE3 */
+
+@media screen and (min-width: 901px)
+and (max-width: 1400px) {
+
+    html body .point-of-sale-app.nozom-item-edit-active {
+        display: grid !important;
+        grid-template-columns:
+            minmax(0, 1fr)
+            minmax(320px, 40%) !important;
+        grid-template-rows: minmax(0, 1fr) !important;
+        grid-auto-rows: minmax(0, 1fr) !important;
+        height: calc(100vh - var(--nozom-pos-chrome, 5.75rem)) !important;
+        height: calc(100dvh - var(--nozom-pos-chrome, 5.75rem)) !important;
+        min-height: 0 !important;
+        overflow: hidden !important;
+        align-items: stretch !important;
+    }
+
+    html body .point-of-sale-app.nozom-item-edit-active
+    > .item-details-container.nozom-item-popup {
+        grid-column: 1 / 2 !important;
+        grid-row: 1 / 2 !important;
+        position: relative !important;
+        inset: auto !important;
+        transform: none !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        height: 100% !important;
+        max-height: 100% !important;
+        min-height: 0 !important;
+        margin: 0 !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+        align-self: stretch !important;
+    }
+
+    html body .point-of-sale-app.nozom-item-edit-active
+    > .customer-cart-container {
+        grid-column: 2 / 3 !important;
+        grid-row: 1 / 2 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        height: 100% !important;
+        min-height: 0 !important;
+        max-height: 100% !important;
+        display: flex !important;
+        flex-direction: column !important;
+        overflow-y: auto !important;
+        overflow-x: hidden !important;
+    }
+
+    html body .point-of-sale-app.nozom-item-edit-active
+    > .customer-cart-container > .cart-container {
+        flex: 1 1 auto !important;
+        min-height: 0 !important;
+        height: auto !important;
+    }
+
+    html body .point-of-sale-app.nozom-item-edit-active
+    .abs-cart-container {
+        min-height: 0 !important;
+    }
+
+    html body .point-of-sale-app.nozom-item-edit-active
+    > .nozom-cashier-tabs {
+        display: none !important;
+    }
+
+    html body .point-of-sale-app.nozom-item-edit-active
+    .numpad-section {
+        flex-shrink: 0 !important;
+    }
+
+    html body .point-of-sale-app.nozom-item-edit-active
+    .nozom-item-edit-done {
+        flex-shrink: 0 !important;
+        min-height: 44px !important;
+    }
+}
+
+/* NOZOM_POS_SQUARE_SCREEN_STAGE3_END */

@@ -470,6 +470,24 @@ def get_pos_profile_data(pos_profile):
 		_customer_groups_with_children.extend(children)
 
 	pos_profile.customer_groups = _customer_groups_with_children
+
+	# NOZOM shared scale barcode configuration.
+	# Keep the provider isolated for future NOZOM Connect migration.
+	pos_profile["scale_barcode_enabled"] = 0
+	pos_profile["scale_barcode_rules"] = []
+
+	if "nozom_core" in frappe.get_installed_apps():
+		from frappe.utils import cint
+		from nozom_core.commerce.engine.barcode import get_scale_barcode_rules
+
+		enabled = cint(pos_profile.get("nozom_enable_scale_barcode") or 0)
+		pos_profile["scale_barcode_enabled"] = int(bool(enabled))
+
+		if enabled:
+			pos_profile["scale_barcode_rules"] = get_scale_barcode_rules(
+				pos_profile=pos_profile.name
+			) or []
+
 	return pos_profile
 
 
