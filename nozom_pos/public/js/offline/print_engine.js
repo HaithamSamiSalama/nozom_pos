@@ -630,6 +630,12 @@ body *:not(img):not(svg):not(svg *) {
 			throw err;
 		}
 		const fmt = kitchen ? pkg.kitchen : pkg.receipt;
+		if (kitchen && (fmt?.available === false || !fmt?.html)) {
+			const err = new Error(__("Kitchen print format is missing or incompatible."));
+			err.nozom_code = fmt?.compatibility?.error_code || "KITCHEN_FORMAT_MISSING";
+			err.details = fmt?.compatibility || null;
+			throw err;
+		}
 		if (!fmt?.html) {
 			const err = new Error(__("Print format template missing."));
 			err.nozom_code = "PRINT_FORMAT_MISSING";
@@ -637,9 +643,11 @@ body *:not(img):not(svg):not(svg *) {
 		}
 		if (fmt.compatibility && fmt.compatibility.ok === false) {
 			const err = new Error(
-				__("This print format cannot be rendered offline (unsupported Jinja).")
+				kitchen
+					? __("Kitchen print format cannot be rendered.")
+					: __("This print format cannot be rendered offline (unsupported Jinja).")
 			);
-			err.nozom_code = "OFFLINE_PRINT_FORMAT_UNSUPPORTED";
+			err.nozom_code = fmt.compatibility.error_code || "OFFLINE_PRINT_FORMAT_UNSUPPORTED";
 			err.details = fmt.compatibility;
 			throw err;
 		}
@@ -711,15 +719,19 @@ body *:not(img):not(svg):not(svg *) {
 			results.ok = false;
 			results.errors.push("receipt:" + (e.nozom_code || e.message || e));
 		}
-		try {
-			results.kitchen = render_html(sample, pkg, { kitchen: true });
-			if (!results.kitchen?.html || results.kitchen.html.length < 20) {
-				results.ok = false;
-				results.errors.push("kitchen_render_empty");
+		const kitchen_available = Boolean(pkg.kitchen?.html) && pkg.kitchen?.available !== false;
+		if (kitchen_available) {
+			try {
+				results.kitchen = render_html(sample, pkg, { kitchen: true });
+				if (!results.kitchen?.html || results.kitchen.html.length < 20) {
+					results.errors.push("kitchen_render_empty");
+				}
+			} catch (e) {
+				results.errors.push("kitchen:" + (e.nozom_code || e.message || e));
 			}
-		} catch (e) {
-			results.ok = false;
-			results.errors.push("kitchen:" + (e.nozom_code || e.message || e));
+		} else {
+			results.kitchen = null;
+			results.errors.push("kitchen:KITCHEN_FORMAT_UNAVAILABLE");
 		}
 		if (Array.isArray(pkg.asset_errors) && pkg.asset_errors.length) {
 			results.ok = false;
@@ -738,6 +750,8 @@ body *:not(img):not(svg):not(svg *) {
 				results.errors.push(role + "_remote_asset");
 			}
 		}
+		// Receipt readiness is independent of optional kitchen printing.
+		results.ok = Boolean(results.receipt?.html) && results.receipt.html.length >= 50 && !results.errors.includes("receipt_render_empty") && !results.errors.some((e) => String(e).startsWith("receipt:")) && !results.errors.includes("asset_errors") && !results.errors.includes("logo_missing_data_uri") && !results.errors.includes("receipt_remote_asset");
 		results.error_code = results.ok ? null : "PRINT_PACKAGE_NOT_READY";
 		return results;
 	}

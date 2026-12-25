@@ -63,7 +63,7 @@ nozom_pos.offline.print_cache = (() => {
 		if (expected_scope && !scopes_equal(pkg.scope, expected_scope)) {
 			return { ok: false, reason: "scope_mismatch" };
 		}
-		if (!pkg.receipt.html || !pkg.kitchen.html) {
+		if (!pkg.receipt.html) {
 			return { ok: false, reason: "missing_templates" };
 		}
 		if (!pkg.receipt.revision || !pkg.kitchen.revision) {
@@ -153,7 +153,7 @@ nozom_pos.offline.print_cache = (() => {
 			compatibility_ok: true,
 			render_validated: Boolean(render_check.ok),
 			receipt_ready: true,
-			kitchen_ready: true,
+			kitchen_ready: Boolean(pkg.kitchen_ready !== false && pkg.kitchen?.html),
 			updated_at: record.updated_at,
 			package_id: pkg.package_id,
 			package_revision: pkg.package_revision || "",
@@ -200,8 +200,8 @@ nozom_pos.offline.print_cache = (() => {
 				const receipt_errs = role_errors(errors, "receipt");
 				const kitchen_errs = role_errors(errors, "kitchen");
 				const receipt_ready = Boolean(vr.receipt) && receipt_errs.length === 0;
-				const kitchen_ready = Boolean(vr.kitchen) && kitchen_errs.length === 0;
-				if (!vr.ok) {
+				const kitchen_ready = Boolean(vr.kitchen) && kitchen_errs.length === 0 && Boolean(pkg.kitchen?.html);
+				if (!receipt_ready) {
 					return {
 						ready: false,
 						reason: "render_validation_failed",
