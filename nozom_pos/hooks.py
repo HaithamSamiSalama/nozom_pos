@@ -26,12 +26,7 @@ doctype_js = {
     "POS Profile": "public/js/pos_profile.js"
 }
 
-override_doctype_class = {
-    "Sales Invoice": "nozom_pos.overrides.sales_invoice.SalesInvoice",
-    "POS Invoice": "nozom_pos.overrides.sales_invoice.POSInvoice",
-    "POS Invoice Merge Log": "nozom_pos.overrides.pos_invoice_merge_log.POSInvoiceMergeLog",
-    "POS Closing Entry": "nozom_pos.overrides.pos_closing_entry.POSClosingEntry",
-}
+override_doctype_class = {}
 
 # Commerce Stage 02: closing invoice fetch uses profile/opening resolver.
 override_whitelisted_methods = {
